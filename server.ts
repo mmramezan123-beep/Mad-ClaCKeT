@@ -7,6 +7,9 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import mammoth from 'mammoth';
+import * as XLSX from 'xlsx';
+import { extractText } from 'unpdf';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -26,7 +29,7 @@ const adminApp = getApps().length
 const adminAuth = getAuth(adminApp);
 
 const app = express();
-app.use(express.json({ limit: '8mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 interface AuthenticatedRequest extends Request {
   authUid?: string;
@@ -622,21 +625,214 @@ const callSheetDraftSchema = {
   required: ['title', 'generalCallTime', 'weatherSummary', 'safetyNotes', 'parkingNotes', 'deptCallTimes'],
 };
 
+app.post('/api/scripts/parse-file', requireFirebaseAuth, requireRoles(['L1', 'L2', 'L3']), async (req: AuthenticatedRequest, res) => {
+  try {
+    const { fileName, mimeType, dataBase64 } = req.body ?? {};
+    if (typeof fileName !== 'string' || !fileName.trim()) {
+      res.status(400).json({ ok: false, error: 'نام فایل معتبر نیست.' });
+      return;
+    }
+    if (typeof dataBase64 !== 'string' || dataBase64.length < 4) {
+      res.status(400).json({ ok: false, error: 'محتوای فایل ارسال نشده است.' });
+      return;
+    }
+
+    const base64Clean = dataBase64.includes(',') ? dataBase64.split(',')[1] : dataBase64;
+    const buffer = Buffer.from(base64Clean, 'base64');
+    if (buffer.length > 10 * 1024 * 1024) {
+      res.status(400).json({ ok: false, error: 'حجم فایل بیش از سقف مجاز ۱۰ مگابایت است.' });
+      return;
+    }
+
+    const lowerName = fileName.trim().toLowerCase();
+    const lowerMime = typeof mimeType === 'string' ? mimeType.trim().toLowerCase() : '';
+    const warnings: string[] = [];
+
+    // 1. Excel / CSV (.xlsx, .xls, .csv)
+    if (
+      lowerName.endsWith('.xlsx') ||
+      lowerName.endsWith('.xls') ||
+      lowerName.endsWith('.csv') ||
+      lowerMime.includes('spreadsheetml') ||
+      lowerMime.includes('ms-excel') ||
+      lowerMime === 'text/csv'
+    ) {
+      const workbook = XLSX.read(buffer, { type: 'buffer' });
+      const sheets = workbook.SheetNames.slice(0, 12).map((sheetName) => {
+        const ws = workbook.Sheets[sheetName];
+        const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, {
+          header: 1,
+          defval: '',
+          blankrows: false,
+        });
+        const nonEmpty = matrix.filter((row) =>
+          Array.isArray(row) && row.some((cell) => String(cell ?? '').trim().length > 0)
+        );
+        const headerRow = nonEmpty[0] ? nonEmpty[0].map((c) => String(c ?? '').trim()) : [];
+        const dataRows = nonEmpty
+          .slice(1, 301)
+          .map((row) => headerRow.map((_, colIdx) => String(row[colIdx] ?? '').trim()));
+        return {
+          name: sheetName,
+          headers: headerRow,
+          rows: dataRows,
+          rowCount: Math.max(0, nonEmpty.length - 1),
+        };
+      });
+
+      const textLines: string[] = [];
+      for (const sheet of sheets) {
+        textLines.push(`--- شیت: ${sheet.name} ---`);
+        if (sheet.headers.length > 0) {
+          textLines.push(sheet.headers.join(' | '));
+        }
+        for (const r of sheet.rows.slice(0, 120)) {
+          textLines.push(r.join(' | '));
+        }
+      }
+      const extractedText = textLines.join('\n').trim();
+      const words = extractedText ? extractedText.split(/\s+/).filter(Boolean).length : 0;
+
+      res.json({
+        ok: true,
+        data: {
+          fileName: fileName.trim(),
+          mimeType: lowerMime || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          sizeBytes: buffer.length,
+          kind: 'excel',
+          extractedText,
+          wordCount: words,
+          pageEstimate: Math.max(1, sheets.reduce((sum, s) => sum + Math.max(1, Math.ceil(s.rowCount / 25)), 0)),
+          sheets,
+          warnings,
+        },
+      });
+      return;
+    }
+
+    // 2. Word (.docx)
+    if (
+      lowerName.endsWith('.docx') ||
+      lowerMime.includes('wordprocessingml')
+    ) {
+      const result = await mammoth.extractRawText({ buffer });
+      const extractedText = (result.value ?? '').trim();
+      if (result.messages?.length) {
+        warnings.push('برخی استایل‌های پیشرفته Word هنگام استخراج متن ساده شدند.');
+      }
+      const words = extractedText ? extractedText.split(/\s+/).filter(Boolean).length : 0;
+      res.json({
+        ok: true,
+        data: {
+          fileName: fileName.trim(),
+          mimeType: lowerMime || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          sizeBytes: buffer.length,
+          kind: 'word',
+          extractedText,
+          wordCount: words,
+          pageEstimate: Math.max(1, Math.ceil(words / 240)),
+          warnings,
+        },
+      });
+      return;
+    }
+
+    if (lowerName.endsWith('.doc') || lowerMime === 'application/msword') {
+      res.status(400).json({
+        ok: false,
+        error: 'فرمت قدیمی .doc پشتیبانی مستقیم نمی‌شود؛ لطفاً فایل را با فرمت .docx یا .pdf ذخیره و بارگذاری کنید.',
+      });
+      return;
+    }
+
+    // 3. PDF (.pdf)
+    if (lowerName.endsWith('.pdf') || lowerMime === 'application/pdf') {
+      const pdfResult = await extractText(new Uint8Array(buffer), { mergePages: true });
+      const rawPdfText: string | string[] = pdfResult.text;
+      const extractedText = Array.isArray(rawPdfText)
+        ? rawPdfText.join('\n').trim()
+        : String(rawPdfText ?? '').trim();
+      const totalPages = pdfResult.totalPages || 0;
+      const words = extractedText ? extractedText.split(/\s+/).filter(Boolean).length : 0;
+      const isLikelyScanned = totalPages > 0 && extractedText.length < 60;
+      if (isLikelyScanned) {
+        warnings.push('این PDF احتمالاً اسکن‌شده یا تصویری است؛ برای خواندن دقیق از دکمه «تحلیل هوشمند با AI» استفاده کنید.');
+      }
+
+      res.json({
+        ok: true,
+        data: {
+          fileName: fileName.trim(),
+          mimeType: 'application/pdf',
+          sizeBytes: buffer.length,
+          kind: 'pdf',
+          extractedText,
+          wordCount: words,
+          pageEstimate: Math.max(1, totalPages || Math.ceil(words / 240)),
+          pdfPageCount: totalPages,
+          isLikelyScanned,
+          warnings,
+        },
+      });
+      return;
+    }
+
+    // 4. Text / Fountain / Markdown
+    const extractedText = buffer.toString('utf-8').trim();
+    const words = extractedText ? extractedText.split(/\s+/).filter(Boolean).length : 0;
+    res.json({
+      ok: true,
+      data: {
+        fileName: fileName.trim(),
+        mimeType: lowerMime || 'text/plain',
+        sizeBytes: buffer.length,
+        kind: 'text',
+        extractedText,
+        wordCount: words,
+        pageEstimate: Math.max(1, Math.ceil(words / 240)),
+        warnings,
+      },
+    });
+  } catch (err: unknown) {
+    console.error('/api/scripts/parse-file error:', err);
+    const message = err instanceof Error ? err.message : 'خطا در خواندن فایل';
+    res.status(500).json({ ok: false, error: `خواندن فایل ناموفق بود: ${message}` });
+  }
+});
+
 app.post('/api/ai/script-import', requireFirebaseAuth, requireRoles(['L1', 'L2']), async (req: AuthenticatedRequest, res) => {
   try {
-    const { rawScript, defaultEpisode } = req.body ?? {};
-    if (typeof rawScript !== 'string' || rawScript.trim().length < 25) {
-      res.status(400).json({ ok: false, error: 'متن فیلم‌نامه برای تجزیه خیلی کوتاه است (حداقل ۲۵ کاراکتر).' });
+    const { rawScript, defaultEpisode, pdfBase64, fileName } = req.body ?? {};
+    const hasPdf = typeof pdfBase64 === 'string' && pdfBase64.length > 20;
+    const hasText = typeof rawScript === 'string' && rawScript.trim().length >= 25;
+
+    if (!hasPdf && !hasText) {
+      res.status(400).json({
+        ok: false,
+        error: 'متن فیلم‌نامه برای تجزیه خیلی کوتاه است (حداقل ۲۵ کاراکتر) یا فایل PDF معتبری ارسال نشده است.',
+      });
       return;
     }
 
     const ai = getGeminiClient();
+    const contents: unknown = hasPdf
+      ? [
+          {
+            inlineData: {
+              mimeType: 'application/pdf',
+              data: pdfBase64.includes(',') ? pdfBase64.split(',')[1] : pdfBase64,
+            },
+          },
+          `نام فایل: ${String(fileName || 'script.pdf')}\nشماره قسمت پیش‌فرض (در صورت سریال): ${String(defaultEpisode || '۱')}\nلطفاً تمام سکانس‌ها و عناصر ۹گانه این فیلم‌نامه PDF فارسی/انگلیسی را دقیق استخراج کنید.`,
+        ]
+      : `شماره قسمت پیش‌فرض (در صورت سریال): ${String(defaultEpisode || '۱')}\n\nمتن کامل فیلم‌نامه جهت تفکیک سکانس و استخراج عناصر تولید:\n${String(rawScript).slice(0, 28000)}`;
+
     const response = await ai.models.generateContent({
       model: 'gemini-4-neon',
-      contents: `شماره قسمت پیش‌فرض (در صورت سریال): ${String(defaultEpisode || '۱')}\n\nمتن کامل فیلم‌نامه جهت تفکیک سکانس و استخراج عناصر تولید:\n${rawScript.slice(0, 24000)}`,
+      contents: contents as string,
       config: {
         systemInstruction: `شما دستیار اول کارگردان (1st AD) متخصص تفکیک فیلم‌نامه (Script Import & Breakdown) برای فیلم بلند و سریال ایرانی در پلتفرم کلاکت هستید.
-متن فیلم‌نامه فارسی یا فرمت Fountain را بخوانید و هر سکانس را به شکل ساختاریافته استخراج کنید:
+متن فیلم‌نامه فارسی، انگلیسی، جدول اکسل، سند Word یا PDF (حتی اسکن‌شده) را بخوانید و هر سکانس را به شکل ساختاریافته استخراج کنید:
 - شماره سکانس (sceneNumber)، عنوان گویا، داخلی/خارجی (INT/EXT/INT_EXT)، روز/شب (DAY/NIGHT/DAWN/DUSK)
 - برآورد دقیق طول سکانس به هشتم صفحه (eighths بین ۱ تا ۶۴)
 - نام لوکیشن تمیز و یکدست، خلاصه یک‌خطی، متن برش‌خورده همان سکانس (scriptExcerpt)

@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  type User,
+} from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -33,8 +38,80 @@ function createResilientFirestore(): Firestore {
 
 export const db = createResilientFirestore();
 export const auth = getAuth(app);
+
+export const GOOGLE_TASKS_SCOPES = [
+  'https://www.googleapis.com/auth/tasks',
+  'https://www.googleapis.com/auth/tasks.readonly',
+] as const;
+
 export const googleProvider = new GoogleAuthProvider();
+for (const scope of GOOGLE_TASKS_SCOPES) {
+  googleProvider.addScope(scope);
+}
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Strictly in-memory OAuth access token cache (never persisted to localStorage/sessionStorage)
+let cachedGoogleAccessToken: string | null = null;
+let isPopupSigningIn = false;
+
+export function getGoogleAccessToken(): string | null {
+  return cachedGoogleAccessToken;
+}
+
+export function setGoogleAccessToken(token: string | null): void {
+  cachedGoogleAccessToken = token;
+}
+
+export function clearGoogleAccessToken(): void {
+  cachedGoogleAccessToken = null;
+}
+
+export function isGooglePopupInFlight(): boolean {
+  return isPopupSigningIn;
+}
+
+export async function signInWithGoogleAndCaptureToken(): Promise<{
+  user: User;
+  accessToken: string | null;
+}> {
+  isPopupSigningIn = true;
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const token = credential?.accessToken ?? null;
+    cachedGoogleAccessToken = token;
+    return { user: result.user, accessToken: token };
+  } finally {
+    isPopupSigningIn = false;
+  }
+}
+
+export async function reconnectGoogleTasks(): Promise<string> {
+  isPopupSigningIn = true;
+  try {
+    const reconnectProvider = new GoogleAuthProvider();
+    for (const scope of GOOGLE_TASKS_SCOPES) {
+      reconnectProvider.addScope(scope);
+    }
+    if (auth.currentUser?.email) {
+      reconnectProvider.setCustomParameters({
+        login_hint: auth.currentUser.email,
+        prompt: 'select_account',
+      });
+    } else {
+      reconnectProvider.setCustomParameters({ prompt: 'select_account' });
+    }
+    const result = await signInWithPopup(auth, reconnectProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error('توکن دسترسی Google Tasks دریافت نشد.');
+    }
+    cachedGoogleAccessToken = credential.accessToken;
+    return credential.accessToken;
+  } finally {
+    isPopupSigningIn = false;
+  }
+}
 
 export const PROJECT_ID = 'clacket_main';
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'm.m.ramezan123@gmail.com';

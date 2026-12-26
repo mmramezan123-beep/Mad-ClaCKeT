@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowUpLeft,
   CalendarRange,
   CheckSquare,
@@ -45,8 +46,12 @@ import {
 } from '../domain/productionEngines';
 import { downloadCsvFile } from '../utils/exportFiles';
 import { formatJalaliDate, toPersianDigits } from '../utils/jalali';
+import { GoogleTasksSyncPanel } from './GoogleTasksSyncPanel';
 
 interface TasksPipelineProps {
+  userId?: string;
+  projectId?: string;
+  openGoogleSyncNonce?: number;
   effectiveRole: RoleLevel;
   effectiveDept: DepartmentId;
   actorName: string;
@@ -54,6 +59,7 @@ interface TasksPipelineProps {
   tasks: ProductionTask[];
   scenes: ScheduleScene[];
   crew: CrewMember[];
+  onNotify?: (message: string) => void;
   onCreateTask: (payload: {
     title: string;
     description: string;
@@ -120,6 +126,9 @@ const VISIBILITY_TEXT_CLASS: Record<TaskVisibility, string> = {
 };
 
 export const TasksPipelineView: React.FC<TasksPipelineProps> = ({
+  userId,
+  projectId,
+  openGoogleSyncNonce,
   effectiveRole,
   effectiveDept,
   actorName,
@@ -127,6 +136,7 @@ export const TasksPipelineView: React.FC<TasksPipelineProps> = ({
   tasks,
   scenes,
   crew,
+  onNotify,
   onCreateTask,
   onUpdateTaskMeta,
   onToggleStage,
@@ -148,7 +158,14 @@ export const TasksPipelineView: React.FC<TasksPipelineProps> = ({
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(tasks[0]?.taskId ?? null);
   const [newStageInput, setNewStageInput] = useState('');
   const [showCreate, setShowCreate] = useState(false);
+  const [showGoogleSync, setShowGoogleSync] = useState(false);
   const [savingMeta, setSavingMeta] = useState(false);
+
+  useEffect(() => {
+    if (openGoogleSyncNonce && openGoogleSyncNonce > 0) {
+      setShowGoogleSync(true);
+    }
+  }, [openGoogleSyncNonce]);
 
   // Create task form state
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -475,6 +492,21 @@ export const TasksPipelineView: React.FC<TasksPipelineProps> = ({
             </button>
           )}
 
+          {userId && projectId && (
+            <button
+              type="button"
+              onClick={() => setShowGoogleSync((prev) => !prev)}
+              className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                showGoogleSync
+                  ? 'bg-accent-soft border-accent-border text-accent-text font-semibold'
+                  : 'studio-surface hover:border-accent-border text-ink'
+              }`}
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5 text-accent-text" />
+              Google Tasks
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleExportCsv}
@@ -497,6 +529,25 @@ export const TasksPipelineView: React.FC<TasksPipelineProps> = ({
           )}
         </div>
       </div>
+
+      {/* Dedicated Google Tasks Two-Way Sync Panel */}
+      {userId && projectId && (
+        <GoogleTasksSyncPanel
+          open={showGoogleSync}
+          onClose={() => setShowGoogleSync(false)}
+          userId={userId}
+          projectId={projectId}
+          effectiveRole={effectiveRole}
+          effectiveDept={effectiveDept}
+          actorName={actorName}
+          currentMemberId={currentMemberId}
+          clacketTasks={tasks}
+          onCreateClacketTask={onCreateTask}
+          onUpdateClacketTaskMeta={onUpdateTaskMeta}
+          onChangeClacketTaskStatus={onChangeStatus}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* Phase & Timeline KPI Strip (Single-Elevation, Zero-Pill) */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">

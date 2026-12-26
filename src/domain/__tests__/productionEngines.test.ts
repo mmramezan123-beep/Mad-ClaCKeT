@@ -8,6 +8,7 @@ import {
   computeBudgetHealth,
   computeDoodMatrix,
   computeEquipmentRentalSummary,
+  computeSceneStatusBreakdown,
   computeTimecardMetrics,
   computeTurnaroundAlerts,
   filterTasksByRoleAndScope,
@@ -479,5 +480,63 @@ describe('4-Tier L1–L4 Task RBAC & Stripboard-to-Tasks Cascade Engine', () => 
     expect(updates[0].dependencyConflictTitles).toEqual(['ساخت دکور اصلی']);
   });
 });
+
+describe('computeSceneStatusBreakdown', () => {
+  it('handles an empty scene list without division by zero', () => {
+    const res = computeSceneStatusBreakdown([]);
+    expect(res.totalScenes).toBe(0);
+    expect(res.totalEighths).toBe(0);
+    expect(res.completionPercent).toBe(0);
+    expect(res.eighthsCompletionPercent).toBe(0);
+    expect(res.activeItems).toHaveLength(0);
+    expect(res.items.map((i) => i.status)).toEqual([
+      'wrapped',
+      'in_progress',
+      'scheduled',
+      'delayed',
+    ]);
+  });
+
+  it('aggregates counts, eighths, and percentages across all four shooting statuses', () => {
+    const scenes: ScheduleScene[] = [
+      { ...makeScene('s1', '04', 11, 16), status: 'wrapped' },
+      { ...makeScene('s2', '12A', 12, 24), status: 'in_progress' },
+      { ...makeScene('s3', '14', 12, 8), status: 'scheduled' },
+      { ...makeScene('s4', '19', 13, 12), status: 'delayed' },
+      { ...makeScene('s5', '23', 14, 20), status: 'scheduled' },
+    ];
+
+    const res = computeSceneStatusBreakdown(scenes);
+    expect(res.totalScenes).toBe(5);
+    expect(res.totalEighths).toBe(80);
+    expect(res.wrappedScenes).toBe(1);
+    expect(res.wrappedEighths).toBe(16);
+    expect(res.completionPercent).toBe(20);
+    expect(res.eighthsCompletionPercent).toBe(20);
+    expect(res.activeItems).toHaveLength(4);
+
+    const wrapped = res.items.find((i) => i.status === 'wrapped');
+    const scheduled = res.items.find((i) => i.status === 'scheduled');
+    const inProgress = res.items.find((i) => i.status === 'in_progress');
+    const delayed = res.items.find((i) => i.status === 'delayed');
+
+    expect(wrapped).toMatchObject({ count: 1, eighths: 16, percent: 20, eighthsPercent: 20 });
+    expect(inProgress).toMatchObject({ count: 1, eighths: 24, percent: 20, eighthsPercent: 30 });
+    expect(scheduled).toMatchObject({ count: 2, eighths: 28, percent: 40, eighthsPercent: 35 });
+    expect(delayed).toMatchObject({ count: 1, eighths: 12, percent: 20, eighthsPercent: 15 });
+  });
+
+  it('excludes zero-count statuses from activeItems', () => {
+    const scenes: ScheduleScene[] = [
+      { ...makeScene('s1', '01', 1, 8), status: 'wrapped' },
+      { ...makeScene('s2', '02', 2, 8), status: 'wrapped' },
+    ];
+    const res = computeSceneStatusBreakdown(scenes);
+    expect(res.completionPercent).toBe(100);
+    expect(res.activeItems).toHaveLength(1);
+    expect(res.activeItems[0].status).toBe('wrapped');
+  });
+});
+
 
 

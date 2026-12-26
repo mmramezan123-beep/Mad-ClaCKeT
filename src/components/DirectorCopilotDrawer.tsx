@@ -73,7 +73,9 @@ export const DirectorCopilotDrawer: React.FC<DirectorCopilotDrawerProps> = ({
         scenesCount: scenes.length,
         wrappedCount: scenes.filter((s) => s.status === 'wrapped').length,
         circleTakesCount: takes.filter((t) => t.isCircleTake).length,
-        openVoiceTasks: voiceWasteTasks.filter((v) => v.status === 'open').length,
+        openVoiceTasks: voiceWasteTasks.filter(
+          (v) => v.status === 'raw' || v.status === 'suggested' || v.status === 'open'
+        ).length,
         extrasOnSet: extras.filter((e) => e.status === 'on_set').length,
         activeScenes: scenes.slice(0, 8).map((s) => ({
           sceneNumber: s.sceneNumber,

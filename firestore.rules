@@ -32,7 +32,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'm.m.ramezan123@gmail.com';
+      return isVerified() && request.auth.token.email is string && request.auth.token.email.lower() == 'm.m.ramezan123@gmail.com';
     }
 
     function userDocExists() {
@@ -115,7 +115,7 @@ service cloud.firestore {
         && isValidId(data.projectId)
         && isValidId(data.ownerId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
-        && data.productionType in ['feature', 'series', 'commercial', 'documentary']
+        && data.productionType in ['feature', 'series', 'commercial', 'documentary', 'short_film', 'music_video', 'animation', 'telefilm', 'web_show', 'corporate', 'educational', 'stage_event']
         && data.status in ['pre_production', 'shooting', 'post_production', 'wrapped']
         && data.directorName is string && data.directorName.size() >= 1 && data.directorName.size() <= 120
         && data.startDateIso is string && data.startDateIso.size() >= 8 && data.startDateIso.size() <= 32
@@ -658,7 +658,7 @@ service cloud.firestore {
 
     function isValidVoiceWasteTask(data) {
       return data.keys().hasAll(['wasteId', 'ownerId', 'projectId', 'title', 'department', 'sceneNumber', 'urgency', 'source', 'transcript', 'status', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['wasteId', 'ownerId', 'projectId', 'title', 'department', 'sceneNumber', 'urgency', 'source', 'transcript', 'status', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['wasteId', 'ownerId', 'projectId', 'title', 'department', 'sceneNumber', 'urgency', 'source', 'transcript', 'status', 'assigneeName', 'approvedByName', 'linkedTaskId', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'])
         && isValidId(data.wasteId)
         && isValidId(data.ownerId)
         && isValidId(data.projectId)
@@ -668,7 +668,10 @@ service cloud.firestore {
         && data.urgency in ['immediate', 'today', 'next_day']
         && data.source in ['voice', 'text', 'quick_text']
         && data.transcript is string && data.transcript.size() <= 800
-        && data.status in ['open', 'in_progress', 'resolved', 'done']
+        && data.status in ['raw', 'suggested', 'approved', 'assigned', 'open', 'in_progress', 'resolved', 'done']
+        && (!('assigneeName' in data) || (data.assigneeName is string && data.assigneeName.size() <= 120))
+        && (!('approvedByName' in data) || (data.approvedByName is string && data.approvedByName.size() <= 120))
+        && (!('linkedTaskId' in data) || (data.linkedTaskId is string && data.linkedTaskId.size() <= 128))
         && isValidId(data.createdByUid)
         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
         && data.createdAt is timestamp
@@ -1395,7 +1398,8 @@ service cloud.firestore {
         && incoming().ownerId == request.auth.uid
         && incoming().createdByUid == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (isL1() || isL2() || incoming().status in ['raw', 'suggested', 'open']);
       allow update: if isVerified() && isValidId(wasteId) && isValidVoiceWasteTask(incoming())
         && incoming().wasteId == existing().wasteId
         && incoming().ownerId == existing().ownerId
@@ -1406,7 +1410,10 @@ service cloud.firestore {
         && (
           isL1()
           || isL2()
-          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && incoming().status in ['raw', 'suggested', 'open', 'done', 'resolved']
+          )
         );
       allow delete: if (isL1() || isL2()) && isValidId(wasteId);
     }

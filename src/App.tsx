@@ -7,11 +7,13 @@ import {
   CalendarRange,
   CheckCheck,
   CheckCircle2,
+  ChevronDown,
   Clapperboard,
   ClipboardCheck,
   FileSpreadsheet,
   FileText,
   Film,
+  FolderKanban,
   KanbanSquare,
   LayoutDashboard,
   ListChecks,
@@ -29,6 +31,7 @@ import {
   PanelRightOpen,
   Scissors,
   Search,
+  Settings,
   Shield,
   SlidersHorizontal,
   TableProperties,
@@ -40,6 +43,7 @@ import {
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  clearGoogleAccessToken,
   getAuthHeaders,
   PROJECT_ID,
   testFirestoreConnection,
@@ -130,12 +134,14 @@ import {
   updateTaskStatus,
   updateTimecardStatus,
   updateUserAccountRbac,
+  updateVoiceWasteEntry,
   updateVoiceWasteTaskStatus,
   upsertActorScriptNote,
   upsertScriptBreakdown,
   writeAuditLog,
 } from './services/firestoreService';
 import { planSceneMoveTaskCascade } from './domain/productionEngines';
+import { urgencyToTaskPriority } from './domain/voiceWastePipeline';
 import {
   listOfflineVoiceQueue,
   removeOfflineVoiceQueueItem,
@@ -150,6 +156,7 @@ import {
   DailiesComment,
   DailiesReview,
   DailyReport,
+  DEPARTMENT_LABELS,
   DepartmentId,
   ProductionLocation,
   ProductionPhase,
@@ -168,7 +175,6 @@ import { useWorkspace } from './context/WorkspaceContext';
 import { useProductionData } from './hooks/useProductionData';
 import { WorkspaceCustomizerDrawer } from './components/WorkspaceCustomizerDrawer';
 import { LoginScreen } from './components/LoginScreen';
-import { OverviewDashboard } from './components/OverviewDashboard';
 import { StripboardTimelineView } from './components/StripboardTimelineView';
 import { AiCallSheetDraftResult, CallSheetView } from './components/CallSheetView';
 import { DailyReportsView } from './components/DailyReportsView';
@@ -180,6 +186,10 @@ import { CrewPerformanceView } from './components/CrewPerformanceView';
 import { AiCopilotAutomationView } from './components/AiCopilotAutomationView';
 import { StoryboardStudioView } from './components/StoryboardStudioView';
 import { ProjectSwitcher } from './components/ProjectSwitcherModal';
+import { ProjectHubView } from './components/ProjectHubView';
+import { ProjectAdminSetupView } from './components/ProjectAdminSetupView';
+import { RoleHomeView } from './components/RoleHomeView';
+import { writeProjectSeenTimestamp } from './domain/projectHubBadges';
 import { ScriptBreakdownView } from './components/ScriptBreakdownView';
 import { DoodMatrixView } from './components/DoodMatrixView';
 import { ContinuitySlateView } from './components/ContinuitySlateView';
@@ -200,85 +210,40 @@ import { LookbookLockerView } from './components/LookbookLockerView';
 import { VoiceWasteModal } from './components/VoiceWasteModal';
 import { DirectorCopilotDrawer } from './components/DirectorCopilotDrawer';
 
-type TabId =
-  | 'overview'
-  | 'breakdown'
-  | 'dood'
-  | 'storyboard'
-  | 'lookbook'
-  | 'locations'
-  | 'schedule'
-  | 'director'
-  | 'callsheet'
-  | 'continuity'
-  | 'extras'
-  | 'equipment'
-  | 'dpr'
-  | 'dailies'
-  | 'tasks'
-  | 'messaging'
-  | 'budget'
-  | 'documents'
-  | 'crew'
-  | 'ai';
+import { RoleAccessMatrixModal } from './components/RoleAccessMatrixModal';
+import {
+  getAccessibleNavItems,
+  getGroupedNav,
+  NAV_GROUPS,
+  NAV_ITEMS,
+  NavGroupId,
+  NavIconKey,
+  ROLE_PREVIEW_PRESETS,
+  resolveEffectiveProjectRole,
+  TabId,
+} from './config/navigationCatalog';
 
-type NavGroupId = 'command_center' | 'pre_prod' | 'on_set' | 'post_docs' | 'team_finance';
-
-interface PreviewPreset {
-  id: string;
-  label: string;
-  role: RoleLevel;
-  dept: DepartmentId;
-  memberId: string;
-}
-
-const PREVIEW_PRESETS: PreviewPreset[] = [
-  { id: 'L1_admin', label: 'L1 · ادمین و کارگردانی', role: 'L1', dept: 'management', memberId: 'crew_01' },
-  { id: 'L2_prod', label: 'L2 · مدیر تولید', role: 'L2', dept: 'production', memberId: 'crew_04' },
-  { id: 'L2_dop', label: 'L2 · مدیر فیلم‌برداری', role: 'L2', dept: 'cinematography', memberId: 'crew_05' },
-  { id: 'L2_edit', label: 'L2 · مسئول تدوین', role: 'L2', dept: 'editing', memberId: 'crew_06' },
-  { id: 'L3_art', label: 'L3 · هنری و پشتیبانی', role: 'L3', dept: 'art_support', memberId: 'crew_14' },
-  { id: 'L4_crew', label: 'L4 · عوامل صحنه', role: 'L4', dept: 'crew', memberId: 'crew_18' },
-];
-
-interface NavItem {
-  id: TabId;
-  label: string;
-  group: NavGroupId;
-  icon: React.FC<{ className?: string }>;
-  allowedRoles: RoleLevel[];
-}
-
-const NAV_GROUPS: { id: NavGroupId; label: string }[] = [
-  { id: 'command_center', label: 'فرماندهی و اجرا' },
-  { id: 'pre_prod', label: 'پیش‌تولید و برنامه‌ریزی' },
-  { id: 'on_set', label: 'عملیات سر صحنه' },
-  { id: 'post_docs', label: 'پس‌تولید، ارتباطات و اسناد' },
-  { id: 'team_finance', label: 'تیم، تایم‌کارت و مالی' },
-];
-
-const NAV_ITEMS: NavItem[] = [
-  { id: 'overview', label: 'داشبورد فرماندهی', group: 'command_center', icon: LayoutDashboard, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'ai', label: 'دستیار هوشمند و اتومیشن', group: 'command_center', icon: Bot, allowedRoles: ['L1', 'L2'] },
-  { id: 'breakdown', label: 'تجزیه فیلم‌نامه (Breakdown)', group: 'pre_prod', icon: Scissors, allowedRoles: ['L1', 'L2', 'L3'] },
-  { id: 'dood', label: 'جدول روز-بازیگر (DOOD)', group: 'pre_prod', icon: TableProperties, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'storyboard', label: 'استوری‌برد و لنز اپتیکال', group: 'pre_prod', icon: Film, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'lookbook', label: 'لوک‌بوک و مرجع بصری', group: 'pre_prod', icon: Palette, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'locations', label: 'لوکیشن‌یابی و مجوزها', group: 'pre_prod', icon: MapPin, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'schedule', label: 'Stripboard و تایملاین', group: 'pre_prod', icon: CalendarRange, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'director', label: 'مانیتور کارگردان (Video Village)', group: 'on_set', icon: Monitor, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'callsheet', label: 'کال‌شیت و آفیش روزانه', group: 'on_set', icon: ClipboardCheck, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'continuity', label: 'منشی صحنه و کلاکت', group: 'on_set', icon: ListChecks, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'extras', label: 'هنروران، کترینگ و واچر', group: 'on_set', icon: Users, allowedRoles: ['L1', 'L2', 'L3'] },
-  { id: 'equipment', label: 'تجهیزات و کرایه روزانه', group: 'on_set', icon: Package, allowedRoles: ['L1', 'L2', 'L3'] },
-  { id: 'dpr', label: 'گزارش روزانه (DPR)', group: 'on_set', icon: FileSpreadsheet, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'dailies', label: 'بازبینی راش و تایم‌کد', group: 'post_docs', icon: Video, allowedRoles: ['L1', 'L2', 'L3'] },
-  { id: 'tasks', label: 'جدول وظایف و تایم‌لاین', group: 'post_docs', icon: KanbanSquare, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'messaging', label: 'پیام‌رسانی و اعلان آنی', group: 'post_docs', icon: MessageSquare, allowedRoles: ['L1', 'L2', 'L3', 'L4'] },
-  { id: 'documents', label: 'اسناد و فایل‌های پروژه', group: 'post_docs', icon: FileText, allowedRoles: ['L1', 'L2', 'L3'] },
-  { id: 'crew', label: 'عوامل و تایم‌کارت', group: 'team_finance', icon: Users, allowedRoles: ['L1', 'L2'] },
-  { id: 'budget', label: 'بودجه، PO و هزینه داغ (L1)', group: 'team_finance', icon: Wallet, allowedRoles: ['L1'] },
-];
+const NAV_ICON_MAP: Record<NavIconKey, React.FC<{ className?: string }>> = {
+  LayoutDashboard,
+  Bot,
+  Scissors,
+  TableProperties,
+  Film,
+  Palette,
+  CalendarRange,
+  MapPin,
+  Package,
+  ClipboardCheck,
+  Monitor,
+  ListChecks,
+  Users,
+  FileSpreadsheet,
+  Video,
+  FileText,
+  KanbanSquare,
+  MessageSquare,
+  Wallet,
+};
 
 const ACTIVE_PROJECT_KEY = 'clacket_active_project_id';
 
@@ -298,6 +263,11 @@ export default function App() {
     }
   });
 
+  // Entry screen: Projects Hub ('hub') -> inside a specific project workspace ('project')
+  const [workspaceView, setWorkspaceView] = useState<'hub' | 'project'>('hub');
+  // Admin launchpad opened right after creating a project (or via sidebar settings button for L1)
+  const [projectSetupOpen, setProjectSetupOpen] = useState(false);
+  const [newlyCreatedProjectId, setNewlyCreatedProjectId] = useState<string | null>(null);
   // Admin role simulator (only available when actual account is L1)
   const [previewPresetId, setPreviewPresetId] = useState<string>('L1_admin');
   const [activeTab, setActiveTab] = useState<TabId>('overview');
@@ -307,6 +277,9 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [googleSyncNonce, setGoogleSyncNonce] = useState(0);
+  const [roleMatrixOpen, setRoleMatrixOpen] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Partial<Record<NavGroupId, boolean>>>({});
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [selectedCallSheetId, setSelectedCallSheetId] = useState<string>('');
   const [selectedPrintDpr, setSelectedPrintDpr] = useState<DailyReport | null>(null);
@@ -320,6 +293,7 @@ export default function App() {
   // Real-time project-scoped Firestore data (RBAC-hardened listeners)
   const {
     projects,
+    projectsLoaded,
     users,
     crew,
     crewPrivateMap,
@@ -415,6 +389,7 @@ export default function App() {
         setCustomizerOpen(false);
         setNotifOpen(false);
         setMobileNavOpen(false);
+        setRoleMatrixOpen(false);
         return;
       }
 
@@ -445,7 +420,7 @@ export default function App() {
             urgency: item.urgency,
             sceneNumber: item.sceneNumber,
             source: item.source,
-            status: 'open',
+            status: 'raw',
             createdByUid: user.uid,
             createdByName: item.createdByName,
           });
@@ -495,6 +470,7 @@ export default function App() {
           setAuthReady(true);
         }
       } else {
+        clearGoogleAccessToken();
         setAccount(null);
         setAuthReady(true);
       }
@@ -509,44 +485,65 @@ export default function App() {
     }
   }, [projects, activeProjectId]);
 
-  const actualRole: RoleLevel = useMemo(() => {
-    if (user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) return 'L1';
-    return account?.roleLevel ?? 'L4';
-  }, [user, account]);
+  const resolvedProjectRole = useMemo(
+    () =>
+      resolveEffectiveProjectRole({
+        userEmail: user?.email,
+        userUid: user?.uid,
+        account,
+        projectCrew: crew,
+        bootstrappedAdminEmail: BOOTSTRAPPED_ADMIN_EMAIL,
+      }),
+    [user, account, crew]
+  );
+
+  const actualRole: RoleLevel = resolvedProjectRole.role;
+  const isSimulatingRole = actualRole === 'L1' && previewPresetId !== 'L1_admin';
 
   const activePreset = useMemo(() => {
     if (actualRole !== 'L1') {
       return {
-        id: 'actual',
-        label: ROLE_LABELS[actualRole].title,
-        role: actualRole,
-        dept: account?.department ?? 'crew',
-        memberId: account?.crewMemberId || 'crew_18',
+        id: 'project_actual',
+        label: resolvedProjectRole.jobTitle,
+        role: resolvedProjectRole.role,
+        dept: resolvedProjectRole.department,
+        memberId: resolvedProjectRole.memberId,
+        jobTitle: resolvedProjectRole.jobTitle,
       };
     }
-    return PREVIEW_PRESETS.find((p) => p.id === previewPresetId) ?? PREVIEW_PRESETS[0];
-  }, [actualRole, account, previewPresetId]);
+    return ROLE_PREVIEW_PRESETS.find((p) => p.id === previewPresetId) ?? ROLE_PREVIEW_PRESETS[0];
+  }, [actualRole, resolvedProjectRole, previewPresetId]);
 
   const effectiveRole = activePreset.role;
   const effectiveDept = activePreset.dept;
+  const effectiveJobTitle = isSimulatingRole ? activePreset.jobTitle : resolvedProjectRole.jobTitle;
+  const roleSourceLabel = isSimulatingRole
+    ? 'نمای شبیه‌سازی‌شده'
+    : resolvedProjectRole.sourceLabel;
 
-  const allowedNavItems = useMemo(
-    () => NAV_ITEMS.filter((item) => item.allowedRoles.includes(effectiveRole)),
-    [effectiveRole]
-  );
+  const allowedNavItems = useMemo(() => getAccessibleNavItems(effectiveRole), [effectiveRole]);
+  const groupedNav = useMemo(() => getGroupedNav(effectiveRole), [effectiveRole]);
 
-  const groupedNav = useMemo(() => {
-    return NAV_GROUPS.map((g) => ({
-      ...g,
-      items: allowedNavItems.filter((item) => item.group === g.id),
-    })).filter((g) => g.items.length > 0);
-  }, [allowedNavItems]);
+  const toggleGroupCollapsed = (groupId: NavGroupId) => {
+    setCollapsedGroups((prev) => ({
+      ...prev,
+      [groupId]: !prev[groupId],
+    }));
+  };
 
   useEffect(() => {
     if (!allowedNavItems.some((item) => item.id === activeTab)) {
       setActiveTab('overview');
     }
   }, [allowedNavItems, activeTab]);
+
+  // Auto-expand the category containing the currently active tab
+  useEffect(() => {
+    const activeMeta = NAV_ITEMS.find((item) => item.id === activeTab);
+    if (activeMeta && collapsedGroups[activeMeta.group]) {
+      setCollapsedGroups((prev) => ({ ...prev, [activeMeta.group]: false }));
+    }
+  }, [activeTab]);
 
   const activeCallSheet = useMemo(
     () => callSheets.find((c) => c.callSheetId === selectedCallSheetId) ?? callSheets[0] ?? null,
@@ -932,17 +929,21 @@ export default function App() {
     };
   };
 
-  const handleAiImportFullScript = async (
-    fullScriptText: string,
-    episodeNumber?: number
-  ): Promise<AiScriptImportScene[]> => {
+  const handleAiImportFullScript = async (opts: {
+    rawScript: string;
+    episodeNumber?: number;
+    pdfBase64?: string;
+    fileName?: string;
+  }): Promise<AiScriptImportScene[]> => {
     const headers = await getAuthHeaders();
     const res = await fetch('/api/ai/script-import', {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        scriptText: fullScriptText,
-        episodeNumber: episodeNumber ? String(episodeNumber) : undefined,
+        rawScript: opts.rawScript,
+        defaultEpisode: opts.episodeNumber ? String(opts.episodeNumber) : undefined,
+        pdfBase64: opts.pdfBase64,
+        fileName: opts.fileName,
       }),
     });
     const json = await res.json();
@@ -1043,6 +1044,9 @@ export default function App() {
       setVoiceModalOpen(true);
     } else if (action === 'open_copilot') {
       setCopilotOpen(true);
+    } else if (action === 'open_google_tasks') {
+      setActiveTab('tasks');
+      setGoogleSyncNonce((n) => n + 1);
     }
   };
 
@@ -1134,9 +1138,80 @@ export default function App() {
     return <LoginScreen />;
   }
 
+  const handleEnterProject = (projectId: string) => {
+    writeProjectSeenTimestamp(user.uid, projectId);
+    handleSelectProject(projectId);
+    setProjectSetupOpen(false);
+    setNewlyCreatedProjectId(null);
+    setActiveTab('overview');
+    setWorkspaceView('project');
+  };
+
+  if (workspaceView === 'hub') {
+    return (
+      <>
+        <ProjectHubView
+          userUid={user.uid}
+          userRole={actualRole}
+          projects={projects}
+          projectsLoaded={projectsLoaded}
+          onEnterProject={handleEnterProject}
+          onCreateProject={async (payload, withStarterTemplate) => {
+            const newProjectId = await createProject(
+              user.uid,
+              actorName,
+              payload,
+              withStarterTemplate
+            );
+            writeProjectSeenTimestamp(user.uid, newProjectId);
+            handleSelectProject(newProjectId);
+            setNewlyCreatedProjectId(newProjectId);
+            setProjectSetupOpen(true);
+            setActiveTab('overview');
+            setWorkspaceView('project');
+            logAudit('project.create', 'project', newProjectId, `ایجاد پروژه جدید «${payload.title}»`, 'info');
+            showToast(`پروژه «${payload.title}» ساخته شد — لطفاً عوامل و تنظیمات را تکمیل کنید.`);
+          }}
+          onUpdateProject={async (projectId, patch) => {
+            await updateProject(projectId, patch);
+            logAudit('project.update', 'project', projectId, `ویرایش مشخصات پروژه «${patch.title ?? projectId}»`, 'warning');
+            showToast('تغییرات مشخصات پروژه ذخیره شد.');
+          }}
+          onDeleteProject={async (projectId) => {
+            const target = projects.find((p) => p.projectId === projectId);
+            await deleteProject(projectId);
+            if (activeProjectId === projectId) {
+              const fallback = projects.find((p) => p.projectId !== projectId)?.projectId ?? PROJECT_ID;
+              handleSelectProject(fallback);
+            }
+            logAudit('project.delete', 'project', projectId, `حذف پروژه «${target?.title ?? projectId}»`, 'critical');
+            showToast(`پروژه «${target?.title ?? projectId}» حذف شد.`);
+          }}
+          onSignOut={() => signOut(auth)}
+        />
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              initial={{ opacity: 0, y: 18, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 18, scale: 0.96 }}
+              className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[140] px-4 py-2.5 rounded-xl bg-surface-elevated border border-line-strong shadow-[var(--cl-shadow-overlay)] text-xs font-medium text-ink flex items-center gap-2 whitespace-nowrap"
+            >
+              <CheckCircle2 className="w-4 h-4 text-accent-text shrink-0" />
+              <span>{toast}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </>
+    );
+  }
+
   const activeNavMeta = NAV_ITEMS.find((i) => i.id === activeTab);
+  const activeGroupMeta = activeNavMeta
+    ? NAV_GROUPS.find((g) => g.id === activeNavMeta.group)
+    : undefined;
   const unreadCount = unreadNotifications.length;
-  const sidebarWidth = prefs.sidebarCollapsed ? 78 : 268;
+  const sidebarWidth = prefs.sidebarCollapsed ? 78 : 276;
   const verifiedSenderRole: RoleLevel = actualRole === 'L1' ? effectiveRole : actualRole;
 
   return (
@@ -1177,77 +1252,194 @@ export default function App() {
                 )}
               </div>
 
-              {/* Grouped Navigation Links with Spring layoutId Indicator */}
-              <nav className="flex-1 p-2.5 space-y-4 overflow-y-auto">
-                {groupedNav.map((group) => (
-                  <div key={group.id} className="space-y-1">
-                    {!prefs.sidebarCollapsed && (
-                      <div className="px-3 pb-1 text-[11px] font-medium text-ink-muted select-none">
-                        {group.label}
-                      </div>
-                    )}
-                    {group.items.map((item) => {
-                      const Icon = item.icon;
-                      const active = activeTab === item.id;
-                      const showMsgCount = item.id === 'messaging' && messages.length > 0;
-                      const displayLabel =
-                        item.id === 'crew'
-                          ? `عوامل و تایم‌کارت (${toPersianDigits(crew.length)})`
-                          : item.label;
-                      return (
+              {/* Back to Projects Hub + L1 Admin Setup + Active Project Role Context Card */}
+              <div className="px-3 pt-3 pb-2 border-b border-line shrink-0 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProjectSetupOpen(false);
+                    setWorkspaceView('hub');
+                  }}
+                  title="بازگشت به فهرست همه پروژه‌ها"
+                  className={`w-full h-9 px-2.5 rounded-xl border border-line bg-surface-elevated/70 hover:bg-surface-hover text-xs font-medium text-ink-secondary hover:text-ink flex items-center gap-2 transition-colors cursor-pointer ${
+                    prefs.sidebarCollapsed ? 'justify-center px-0' : ''
+                  }`}
+                >
+                  <FolderKanban className="w-4 h-4 text-accent-text shrink-0" />
+                  {!prefs.sidebarCollapsed && <span className="truncate">همه پروژه‌ها</span>}
+                </button>
+                {effectiveRole === 'L1' && (
+                  <button
+                    type="button"
+                    onClick={() => setProjectSetupOpen(true)}
+                    title="تنظیمات پروژه، عوامل و دسترسی‌ها"
+                    className={`w-full h-9 px-2.5 rounded-xl border text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer ${
+                      prefs.sidebarCollapsed ? 'justify-center px-0' : ''
+                    } ${
+                      projectSetupOpen
+                        ? 'bg-accent text-accent-ink border-accent font-semibold'
+                        : 'border-line bg-surface hover:bg-surface-hover text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    <Settings className="w-4 h-4 shrink-0" />
+                    {!prefs.sidebarCollapsed && <span className="truncate">تنظیمات و عوامل</span>}
+                  </button>
+                )}
+                {!prefs.sidebarCollapsed && (
+                  <div className="rounded-xl bg-surface-inset border border-line p-2.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-accent-text tabular-nums-mono">
+                        سطح {effectiveRole} · {effectiveJobTitle}
+                      </span>
+                      <span className="text-ink-muted tabular-nums-mono shrink-0">
+                        {toPersianDigits(allowedNavItems.length)}/{toPersianDigits(NAV_ITEMS.length)} بخش
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-ink-secondary truncate">
+                      {DEPARTMENT_LABELS[effectiveDept]}
+                      <span aria-hidden="true" className="mx-1 text-ink-muted">·</span>
+                      <span className="text-ink-muted">{roleSourceLabel}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setRoleMatrixOpen(true)}
+                      className="pt-0.5 text-[11px] text-accent-text hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Shield className="w-3 h-3 shrink-0" />
+                      <span>مقایسه دسترسی سطوح در این پروژه</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Grouped Collapsible Navigation Links with Spring layoutId Indicator */}
+              <nav className="flex-1 p-2.5 space-y-2 overflow-y-auto">
+                {groupedNav.map((group) => {
+                  const isCollapsed = !prefs.sidebarCollapsed && Boolean(collapsedGroups[group.id]);
+                  const hasActiveItem = group.items.some((i) => i.id === activeTab);
+                  return (
+                    <div key={group.id} className="space-y-0.5">
+                      {!prefs.sidebarCollapsed && (
                         <button
-                          key={item.id}
                           type="button"
-                          title={prefs.sidebarCollapsed ? displayLabel : undefined}
-                          onClick={() => setActiveTab(item.id)}
-                          className={`relative w-full h-10 px-3 rounded-xl text-xs font-medium flex items-center gap-3 transition-colors cursor-pointer whitespace-nowrap ${
-                            prefs.sidebarCollapsed ? 'justify-center px-0' : ''
-                          } ${active ? 'text-accent-ink font-semibold' : 'text-ink-secondary hover:text-ink hover:bg-surface-hover'}`}
+                          onClick={() => toggleGroupCollapsed(group.id)}
+                          className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[11px] font-semibold transition-colors cursor-pointer select-none ${
+                            hasActiveItem
+                              ? 'text-ink'
+                              : 'text-ink-muted hover:text-ink-secondary hover:bg-surface-hover/50'
+                          }`}
                         >
-                          {active && (
-                            <motion.span
-                              layoutId="activeNavRail"
-                              transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                              className="absolute inset-0 rounded-xl bg-accent shadow-sm"
+                          <span className="truncate">{group.label}</span>
+                          <span className="inline-flex items-center gap-1.5 shrink-0">
+                            <span className="text-[10px] font-normal tabular-nums-mono text-ink-muted">
+                              {toPersianDigits(group.items.length)}
+                            </span>
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                                isCollapsed ? 'rotate-90' : ''
+                              }`}
                             />
-                          )}
-                          <Icon className="w-4 h-4 shrink-0 relative z-10" />
-                          {!prefs.sidebarCollapsed && (
-                            <span className="truncate relative z-10 flex-1 text-right">{displayLabel}</span>
-                          )}
-                          {!prefs.sidebarCollapsed && showMsgCount && (
-                            <span
-                              className={`relative z-10 text-[10px] tabular-nums-mono ${
-                                active ? 'text-accent-ink/80' : 'text-ink-muted'
+                          </span>
+                        </button>
+                      )}
+                      {!isCollapsed &&
+                        group.items.map((item) => {
+                          const Icon = NAV_ICON_MAP[item.iconKey];
+                          const active = !projectSetupOpen && activeTab === item.id;
+                          const accessDetail = item.roleAccess[effectiveRole];
+                          const showMsgCount = item.id === 'messaging' && messages.length > 0;
+                          const showCrewCount = item.id === 'crew' && crew.length > 0;
+                          const subtleHint = showMsgCount
+                            ? toPersianDigits(messages.length)
+                            : showCrewCount
+                              ? toPersianDigits(crew.length)
+                              : accessDetail?.mode === 'view'
+                                ? 'مشاهده'
+                                : accessDetail?.mode === 'personal'
+                                  ? 'شخصی'
+                                  : null;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              title={
+                                prefs.sidebarCollapsed
+                                  ? `${item.label} — ${accessDetail?.note ?? item.shortDesc}`
+                                  : accessDetail?.note ?? item.shortDesc
+                              }
+                              onClick={() => {
+                                setProjectSetupOpen(false);
+                                setActiveTab(item.id);
+                              }}
+                              className={`relative w-full h-9 px-3 rounded-xl text-xs font-medium flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
+                                prefs.sidebarCollapsed ? 'justify-center px-0' : ''
+                              } ${
+                                active
+                                  ? 'text-accent-ink font-semibold'
+                                  : 'text-ink-secondary hover:text-ink hover:bg-surface-hover'
                               }`}
                             >
-                              {toPersianDigits(messages.length)}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
+                              {active && (
+                                <motion.span
+                                  layoutId="activeNavRail"
+                                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                                  className="absolute inset-0 rounded-xl bg-accent shadow-sm"
+                                />
+                              )}
+                              <Icon className="w-4 h-4 shrink-0 relative z-10" />
+                              {!prefs.sidebarCollapsed && (
+                                <span className="truncate relative z-10 flex-1 text-right">
+                                  {item.label}
+                                </span>
+                              )}
+                              {!prefs.sidebarCollapsed && subtleHint && (
+                                <span
+                                  className={`relative z-10 text-[10px] tabular-nums-mono shrink-0 ${
+                                    active ? 'text-accent-ink/85' : 'text-ink-muted'
+                                  }`}
+                                >
+                                  {subtleHint}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  );
+                })}
               </nav>
 
               {/* L1 Admin Role Simulator */}
               {actualRole === 'L1' && !prefs.sidebarCollapsed && (
-                <div className="p-3.5 border-t border-line bg-surface-inset space-y-2 shrink-0">
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-accent-text">
-                    <Shield className="w-3.5 h-3.5 shrink-0" />
-                    پیش‌نمایش سطوح دسترسی (ویژه L1)
+                <div className="p-3 border-t border-line bg-surface-inset space-y-2 shrink-0">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-accent-text">
+                      <Shield className="w-3.5 h-3.5 shrink-0" />
+                      شبیه‌ساز نمای نقش‌ها
+                    </span>
+                    {isSimulatingRole && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewPresetId('L1_admin');
+                          showToast('بازگشت به نمای کامل مدیر کل (L1).');
+                        }}
+                        className="text-ink-secondary hover:text-accent-text cursor-pointer"
+                      >
+                        بازگشت به L1
+                      </button>
+                    )}
                   </div>
                   <select
                     aria-label="تغییر نقش پیش‌نمایش"
                     value={previewPresetId}
                     onChange={(e) => {
                       setPreviewPresetId(e.target.value);
-                      showToast('نمای سطح دسترسی تغییر یافت.');
+                      showToast('نمای سطح دسترسی در این پروژه تغییر یافت.');
                     }}
                     className="w-full h-9 px-2.5 rounded-lg studio-input text-xs cursor-pointer"
                   >
-                    {PREVIEW_PRESETS.map((p) => (
+                    {ROLE_PREVIEW_PRESETS.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.label}
                       </option>
@@ -1259,14 +1451,24 @@ export default function App() {
               {/* User Footer */}
               <div className="p-3 border-t border-line flex items-center justify-between gap-2 shrink-0">
                 {prefs.sidebarCollapsed ? (
-                  <button
-                    type="button"
-                    onClick={toggleSidebar}
-                    title="باز کردن نوار کناری"
-                    className="w-full h-9 rounded-lg text-ink-secondary hover:text-ink hover:bg-surface-hover flex items-center justify-center cursor-pointer"
-                  >
-                    <PanelRightOpen className="w-4 h-4" />
-                  </button>
+                  <div className="w-full flex flex-col items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setRoleMatrixOpen(true)}
+                      title="مقایسه دسترسی سطوح در این پروژه"
+                      className="w-full h-9 rounded-lg text-accent-text hover:bg-surface-hover flex items-center justify-center cursor-pointer"
+                    >
+                      <Shield className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleSidebar}
+                      title="باز کردن نوار کناری"
+                      className="w-full h-9 rounded-lg text-ink-secondary hover:text-ink hover:bg-surface-hover flex items-center justify-center cursor-pointer"
+                    >
+                      <PanelRightOpen className="w-4 h-4" />
+                    </button>
+                  </div>
                 ) : (
                   <>
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -1276,7 +1478,11 @@ export default function App() {
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-ink truncate">{actorName}</div>
                         <div className="text-[11px] text-ink-muted truncate">
-                          سطح فعال: <span className="text-accent-text tabular-nums-mono font-medium">{effectiveRole}</span>
+                          {activeProject?.title ?? 'کلاکت'}
+                          <span aria-hidden="true" className="mx-1">·</span>
+                          <span className="text-accent-text tabular-nums-mono font-medium">
+                            {effectiveRole}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -1322,29 +1528,101 @@ export default function App() {
                   </button>
                 </div>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    setProjectSetupOpen(false);
+                    setWorkspaceView('hub');
+                  }}
+                  className="w-full h-10 px-3 rounded-xl border border-line bg-surface-elevated hover:bg-surface-hover text-xs font-semibold text-ink flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <FolderKanban className="w-4 h-4 text-accent-text shrink-0" />
+                  <span>همه پروژه‌ها</span>
+                </button>
+                {effectiveRole === 'L1' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileNavOpen(false);
+                      setProjectSetupOpen(true);
+                    }}
+                    className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+                      projectSetupOpen
+                        ? 'bg-accent text-accent-ink border-accent'
+                        : 'border-line bg-surface hover:bg-surface-hover text-ink'
+                    }`}
+                  >
+                    <Settings className="w-4 h-4 shrink-0" />
+                    <span>تنظیمات و عوامل</span>
+                  </button>
+                )}
+
+                <div className="rounded-xl bg-surface-inset border border-line p-2.5 space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-accent-text tabular-nums-mono">
+                      سطح {effectiveRole} · {effectiveJobTitle}
+                    </span>
+                    <span className="text-ink-muted tabular-nums-mono">
+                      {toPersianDigits(allowedNavItems.length)}/{toPersianDigits(NAV_ITEMS.length)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileNavOpen(false);
+                      setRoleMatrixOpen(true);
+                    }}
+                    className="text-accent-text hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Shield className="w-3 h-3 shrink-0" />
+                    <span>مقایسه دسترسی سطوح</span>
+                  </button>
+                </div>
+
                 <nav className="flex-1 space-y-3 overflow-y-auto">
                   {groupedNav.map((group) => (
                     <div key={group.id} className="space-y-1">
-                      <div className="px-3 text-[11px] text-ink-muted font-medium">{group.label}</div>
+                      <div className="px-3 text-[11px] text-ink-muted font-semibold flex items-center justify-between">
+                        <span>{group.label}</span>
+                        <span className="tabular-nums-mono font-normal">{toPersianDigits(group.items.length)}</span>
+                      </div>
                       {group.items.map((item) => {
-                        const Icon = item.icon;
-                        const active = activeTab === item.id;
+                        const Icon = NAV_ICON_MAP[item.iconKey];
+                        const active = !projectSetupOpen && activeTab === item.id;
+                        const accessDetail = item.roleAccess[effectiveRole];
+                        const modeHint =
+                          accessDetail?.mode === 'view'
+                            ? 'مشاهده'
+                            : accessDetail?.mode === 'personal'
+                              ? 'شخصی'
+                              : null;
                         return (
                           <button
                             key={item.id}
                             type="button"
                             onClick={() => {
+                              setProjectSetupOpen(false);
                               setActiveTab(item.id);
                               setMobileNavOpen(false);
                             }}
-                            className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center gap-3 cursor-pointer transition-colors ${
+                            className={`w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2.5 cursor-pointer transition-colors ${
                               active
                                 ? 'bg-accent text-accent-ink font-semibold'
                                 : 'text-ink-secondary hover:bg-surface-hover hover:text-ink'
                             }`}
                           >
                             <Icon className="w-4 h-4 shrink-0" />
-                            <span>{item.label}</span>
+                            <span className="flex-1 text-right truncate">{item.label}</span>
+                            {modeHint && (
+                              <span
+                                className={`text-[10px] shrink-0 ${
+                                  active ? 'text-accent-ink/85' : 'text-ink-muted'
+                                }`}
+                              >
+                                {modeHint}
+                              </span>
+                            )}
                           </button>
                         );
                       })}
@@ -1354,13 +1632,13 @@ export default function App() {
 
                 {actualRole === 'L1' && (
                   <div className="pt-3 border-t border-line space-y-1.5">
-                    <span className="text-[11px] text-accent-text font-medium">پیش‌نمایش نقش:</span>
+                    <span className="text-[11px] text-accent-text font-medium">شبیه‌ساز نمای نقش‌ها:</span>
                     <select
                       value={previewPresetId}
                       onChange={(e) => setPreviewPresetId(e.target.value)}
                       className="w-full h-9 px-2.5 rounded-lg studio-input text-xs"
                     >
-                      {PREVIEW_PRESETS.map((p) => (
+                      {ROLE_PREVIEW_PRESETS.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.label}
                         </option>
@@ -1424,6 +1702,7 @@ export default function App() {
                 activeProjectId={activeProjectId}
                 roleLevel={effectiveRole}
                 onSelectProject={handleSelectProject}
+                onOpenHub={() => setWorkspaceView('hub')}
                 onCreateProject={async (payload, withStarterTemplate) => {
                   const newProjectId = await createProject(
                     user.uid,
@@ -1431,9 +1710,13 @@ export default function App() {
                     payload,
                     withStarterTemplate
                   );
+                  writeProjectSeenTimestamp(user.uid, newProjectId);
                   handleSelectProject(newProjectId);
+                  setNewlyCreatedProjectId(newProjectId);
+                  setProjectSetupOpen(true);
+                  setActiveTab('overview');
                   logAudit('project.create', 'project', newProjectId, `ایجاد پروژه جدید «${payload.title}»`, 'info');
-                  showToast(`پروژه «${payload.title}» ساخته شد و هم‌اکنون فعال است.`);
+                  showToast(`پروژه «${payload.title}» ساخته شد — لطفاً عوامل و تنظیمات را تکمیل کنید.`);
                 }}
                 onUpdateProject={async (projectId, patch) => {
                   await updateProject(projectId, patch);
@@ -1453,18 +1736,31 @@ export default function App() {
               />
 
               <div className="hidden xl:flex items-center gap-2 text-xs text-ink-muted truncate">
+                {activeGroupMeta && (
+                  <>
+                    <span aria-hidden="true">/</span>
+                    <span className="whitespace-nowrap">{activeGroupMeta.shortLabel}</span>
+                  </>
+                )}
                 <span aria-hidden="true">/</span>
                 <span className="text-ink font-semibold truncate">{activeNavMeta?.label}</span>
               </div>
             </div>
 
-            {/* Zone 2: Quiet Jalali Date & Role Context */}
+            {/* Zone 2: Quiet Jalali Date & Project Role Trigger */}
             <div className="hidden md:flex items-center gap-2.5 text-xs text-ink-secondary whitespace-nowrap">
               <span>{formatJalaliDate(new Date(), 'long')}</span>
               <span aria-hidden="true" className="text-ink-muted">·</span>
-              <span className="text-accent-text tabular-nums-mono font-semibold">
-                {effectiveRole} · {ROLE_LABELS[effectiveRole].title}
-              </span>
+              <button
+                type="button"
+                onClick={() => setRoleMatrixOpen(true)}
+                title="مشاهده و مقایسه سطح دسترسی‌ها در این پروژه"
+                className="text-accent-text hover:underline tabular-nums-mono font-semibold cursor-pointer inline-flex items-center gap-1"
+              >
+                <span>{effectiveRole}</span>
+                <span aria-hidden="true">·</span>
+                <span>{ROLE_LABELS[effectiveRole].title}</span>
+              </button>
             </div>
 
             {/* Zone 3: Command Palette + PWA Install + Focus Toggle + Customizer + Notifications */}
@@ -1556,18 +1852,118 @@ export default function App() {
             <ErrorBoundary>
               <AnimatePresence mode="wait">
                 <motion.div
-                  key={`${activeProjectId}_${activeTab}`}
+                  key={`${activeProjectId}_${projectSetupOpen ? 'setup' : activeTab}`}
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -6 }}
                   transition={{ duration: 0.19, ease: [0.16, 1, 0.3, 1] }}
                 >
+                  {projectSetupOpen && effectiveRole === 'L1' && activeProject ? (
+                    <ProjectAdminSetupView
+                      project={activeProject}
+                      isNewProject={newlyCreatedProjectId === activeProject.projectId}
+                      users={users}
+                      crew={crew}
+                      scenes={scenes}
+                      locations={locations}
+                      callSheets={callSheets}
+                      budgetItems={budgetItems}
+                      onUpdateProject={async (projectId, patch) => {
+                        await updateProject(projectId, patch);
+                        logAudit(
+                          'project.update',
+                          'project',
+                          projectId,
+                          `ویرایش مشخصات پروژه «${patch.title ?? projectId}»`,
+                          'warning'
+                        );
+                      }}
+                      onCreateCrewMember={async (payload) => {
+                        await createCrewMember(user.uid, activeProjectId, payload);
+                        logAudit(
+                          'crew.create',
+                          'crewMember',
+                          activeProjectId,
+                          `افزودن عضو «${payload.name}» (${payload.jobTitle} · ${payload.roleLevel})`,
+                          'info'
+                        );
+                      }}
+                      onUpdateCrewMember={async (memberId, patch) => {
+                        await updateCrewMemberStatusOrRole(memberId, patch);
+                        showToast('تغییرات عضو تیم ذخیره شد.');
+                      }}
+                      onDeleteCrewMember={async (memberId) => {
+                        const target = crew.find((c) => c.memberId === memberId);
+                        await deleteCrewMember(memberId);
+                        showToast(`عضو تیم «${target?.name ?? ''}» حذف شد.`);
+                      }}
+                      onCreateScene={async (payload) => {
+                        const activePhase =
+                          activeProject.status === 'post_production'
+                            ? 'post_production'
+                            : activeProject.status === 'pre_production'
+                              ? 'pre_production'
+                              : 'production';
+                        await createScheduleScene(
+                          user.uid,
+                          {
+                            sceneNumber: payload.sceneNumber,
+                            title: payload.title,
+                            intExt: payload.intExt,
+                            dayNight: payload.dayNight,
+                            eighths: 8,
+                            shootDay: payload.shootDay,
+                            shootDateIso:
+                              activeProject.startDateIso || new Date().toISOString().slice(0, 10),
+                            phase: activePhase,
+                            location: payload.location,
+                            department: 'cinematography',
+                            status: 'scheduled',
+                            conflictNote: '',
+                          },
+                          activeProjectId
+                        );
+                      }}
+                      onCreateLocation={async (payload) => {
+                        await createLocation(user.uid, activeProjectId, {
+                          name: payload.name,
+                          address: payload.address,
+                          permitStatus: 'pending',
+                          dailyFeeToman: 0,
+                          powerSpecs: '',
+                          parkingNotes: '',
+                          soundNotes: '',
+                          contactName: payload.contactName,
+                        });
+                      }}
+                      onEnterWorkspace={() => {
+                        setProjectSetupOpen(false);
+                        setNewlyCreatedProjectId(null);
+                        setActiveTab('overview');
+                      }}
+                      onNavigateModule={(tab) => {
+                        setProjectSetupOpen(false);
+                        setActiveTab(tab as TabId);
+                      }}
+                      onOpenHub={() => {
+                        setProjectSetupOpen(false);
+                        setWorkspaceView('hub');
+                      }}
+                      onNotify={showToast}
+                    />
+                  ) : (
+                    <>
                   {activeTab === 'overview' && (
-                    <OverviewDashboard
+                    <RoleHomeView
+                      project={activeProject}
                       effectiveRole={effectiveRole}
+                      effectiveDept={effectiveDept}
+                      effectiveJobTitle={effectiveJobTitle}
                       currentMemberId={activePreset.memberId}
                       scenes={scenes}
+                      locations={locations}
                       callSheet={activeCallSheet}
+                      callSheets={callSheets}
                       rsvps={rsvps}
                       dailyReports={dailyReports}
                       tasks={tasks}
@@ -1575,10 +1971,12 @@ export default function App() {
                       crew={crew}
                       messages={messages}
                       voiceWasteTasks={voiceWasteTasks}
-                      extras={extras}
-                      deptPackages={deptPackages}
-                      onNavigate={(tab) => setActiveTab(tab as TabId)}
-                      onOpenCustomizer={() => setCustomizerOpen(true)}
+                      onNavigate={(tab) => {
+                        setProjectSetupOpen(false);
+                        setActiveTab(tab as TabId);
+                      }}
+                      onOpenProjectSetup={() => setProjectSetupOpen(true)}
+                      onOpenVoiceWaste={() => setVoiceModalOpen(true)}
                       onToggleRsvp={async (memberId, nextConfirmed) => {
                         if (!activeCallSheet) return;
                         await confirmCallSheetRsvp(
@@ -1590,7 +1988,6 @@ export default function App() {
                         showToast(nextConfirmed ? 'تایید حضور در آفیش ثبت شد.' : 'وضعیت تایید لغو شد.');
                       }}
                       onToggleStage={handleToggleStage}
-                      onNotify={showToast}
                     />
                   )}
 
@@ -2230,6 +2627,9 @@ export default function App() {
 
                   {activeTab === 'tasks' && (
                     <TasksPipelineView
+                      userId={user.uid}
+                      projectId={activeProjectId}
+                      openGoogleSyncNonce={googleSyncNonce}
                       effectiveRole={effectiveRole}
                       effectiveDept={effectiveDept}
                       actorName={actorName}
@@ -2237,6 +2637,7 @@ export default function App() {
                       tasks={tasks}
                       scenes={scenes}
                       crew={crew}
+                      onNotify={showToast}
                       onCreateTask={async (payload: {
                         title: string;
                         description: string;
@@ -2512,6 +2913,8 @@ export default function App() {
                       }}
                     />
                   )}
+                    </>
+                  )}
                 </motion.div>
               </AnimatePresence>
             </ErrorBoundary>
@@ -2725,7 +3128,7 @@ export default function App() {
           onTriggerAction={handlePaletteQuickAction}
         />
 
-        {/* On-Set Voice Waste Modal */}
+        {/* On-Set Voice Waste Modal — 4-stage pipeline */}
         <VoiceWasteModal
           open={voiceModalOpen}
           onClose={() => setVoiceModalOpen(false)}
@@ -2733,23 +3136,76 @@ export default function App() {
           userUid={user.uid}
           userName={actorName}
           projectId={activeProjectId}
+          crewMembers={crew}
           tasks={voiceWasteTasks}
           onCreateVoiceWaste={async (payload) => {
             await createVoiceWasteTask(user.uid, activeProjectId, payload);
           }}
-          onUpdateStatus={async (wasteId, status) => {
-            await updateVoiceWasteTaskStatus(wasteId, status);
-            showToast('وضعیت گزارش دیتای پرت به‌روزرسانی شد.');
+          onUpdateEntry={async (wasteId, patch) => {
+            await updateVoiceWasteEntry(wasteId, patch);
+          }}
+          onPromoteToTask={async (item, assigneeName, assigneeMemberId) => {
+            const todayIso = new Date().toISOString().slice(0, 10);
+            const activePhase =
+              activeProject?.status === 'post_production'
+                ? 'post_production'
+                : activeProject?.status === 'pre_production'
+                  ? 'pre_production'
+                  : 'production';
+            const taskId = await createTask(
+              user.uid,
+              user.uid,
+              {
+                title: item.title,
+                description: item.transcript || item.title,
+                phase: activePhase,
+                department: item.department,
+                visibility: 'all_crew',
+                sceneNumber: item.sceneNumber,
+                milestoneTag: 'دیتای پرت',
+                assigneeMemberId,
+                assigneeName,
+                priority: urgencyToTaskPriority(item.urgency),
+                dueDateIso: todayIso,
+                stages: [
+                  { id: `stg_${Date.now()}_1`, title: 'دریافت و تأیید اولیه', done: false },
+                  { id: `stg_${Date.now()}_2`, title: 'اجرا و تحویل', done: false },
+                ],
+              },
+              activeProjectId
+            );
+            return taskId;
           }}
           onDeleteTask={async (wasteId) => {
             await deleteVoiceWasteTask(wasteId);
             showToast('گزارش دیتای پرت حذف شد.');
           }}
+          onOpenTasksBoard={() => setActiveTab('tasks')}
           onOfflineQueued={async () => {
             const items = await listOfflineVoiceQueue();
             setPendingOfflineCount(items.length);
           }}
           onNotify={showToast}
+        />
+
+        {/* Role Access Matrix Modal (Per-Project L1–L4 Differentiation) */}
+        <RoleAccessMatrixModal
+          open={roleMatrixOpen}
+          onClose={() => setRoleMatrixOpen(false)}
+          projectTitle={activeProject?.title ?? 'کلاکت'}
+          effectiveRole={effectiveRole}
+          effectiveDept={effectiveDept}
+          effectiveJobTitle={effectiveJobTitle}
+          roleSourceLabel={roleSourceLabel}
+          canSimulate={actualRole === 'L1'}
+          isSimulating={isSimulatingRole}
+          onSelectPreviewRole={(role) => {
+            const match = ROLE_PREVIEW_PRESETS.find((p) => p.role === role);
+            if (match) {
+              setPreviewPresetId(match.id);
+              showToast(`نمای پیش‌نمایش به سطح ${role} تغییر کرد.`);
+            }
+          }}
         />
 
         {/* Director Live AI Copilot Drawer */}

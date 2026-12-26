@@ -40,6 +40,7 @@ import {
 
 export interface ProductionDataState {
   projects: ClacketProject[];
+  projectsLoaded: boolean;
   users: UserAccount[];
   crew: CrewMember[];
   crewPrivateMap: Record<string, CrewPrivate>;
@@ -81,6 +82,7 @@ export function useProductionData(
   selectedCallSheetId?: string | null
 ): ProductionDataState {
   const [projects, setProjects] = useState<ClacketProject[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [crew, setCrew] = useState<CrewMember[]>([]);
   const [crewPrivateMap, setCrewPrivateMap] = useState<Record<string, CrewPrivate>>({});
@@ -121,6 +123,7 @@ export function useProductionData(
   useEffect(() => {
     if (!uid || !account) {
       setProjects([]);
+      setProjectsLoaded(false);
       return;
     }
     const unsub = onSnapshot(
@@ -136,8 +139,12 @@ export function useProductionData(
               : a.title.localeCompare(b.title, 'fa')
           );
         setProjects(list);
+        setProjectsLoaded(true);
       },
-      (err) => console.error('projects listener error:', err)
+      (err) => {
+        console.error('projects listener error:', err);
+        setProjectsLoaded(true);
+      }
     );
     return () => unsub();
   }, [uid, account]);
@@ -695,6 +702,7 @@ export function useProductionData(
 
   return {
     projects,
+    projectsLoaded,
     users,
     crew,
     crewPrivateMap,

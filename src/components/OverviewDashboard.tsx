@@ -28,6 +28,7 @@ import {
   CrewMember,
   DailyReport,
   DEPARTMENT_LABELS,
+  DepartmentId,
   DepartmentPackage,
   ExtraPerson,
   ProductionTask,
@@ -36,6 +37,7 @@ import {
   ScheduleScene,
   VoiceWasteTask,
 } from '../types/clacket';
+import { ROLE_OVERVIEW_META } from '../config/navigationCatalog';
 import {
   formatJalaliDate,
   formatJalaliTime,
@@ -50,9 +52,28 @@ import {
   useWorkspace,
 } from '../context/WorkspaceContext';
 import { LiveProductionBentoWidget } from './LiveProductionBentoWidget';
+import { SceneStatusPieChart } from './SceneStatusPieChart';
+import { SceneStatusKey } from '../domain/productionEngines';
+import {
+  bentoHoverMotion,
+  cardTapMotion,
+  dashboardCardVariants,
+  dashboardMastheadVariants,
+  dashboardStaggerContainer,
+  kpiHoverMotion,
+  STUDIO_SPRING_CARD,
+  STUDIO_SPRING_HOVER,
+  STUDIO_SPRING_PROGRESS,
+} from '../utils/motionPresets';
 
 interface OverviewProps {
   effectiveRole: RoleLevel;
+  effectiveDept?: DepartmentId;
+  effectiveJobTitle?: string;
+  roleSourceLabel?: string;
+  projectTitle?: string;
+  accessibleModuleCount?: number;
+  totalModuleCount?: number;
   currentMemberId?: string;
   scenes: ScheduleScene[];
   callSheet: CallSheet | null;
@@ -67,19 +88,20 @@ interface OverviewProps {
   deptPackages?: DepartmentPackage[];
   onNavigate: (tab: string) => void;
   onOpenCustomizer: () => void;
+  onOpenRoleMatrix?: () => void;
   onToggleRsvp?: (memberId: string, nextConfirmed: boolean) => Promise<void>;
   onToggleStage?: (task: ProductionTask, stageId: string) => Promise<void>;
   onNotify?: (msg: string) => void;
 }
 
 const WIDGET_LABELS: Record<BentoWidgetId, string> = {
-  live_pulse: 'پالس لحظه‌ای تولید (Bento ترکیبی)',
-  scenes: 'وضعیت سکانس‌ها و تداخل‌ها',
+  live_pulse: 'نبض زنده روز فیلم‌برداری',
+  scenes: 'پیشرفت سکانس‌ها و تداخل‌ها',
   tasks: 'وظایف اولویت‌دار دپارتمان‌ها',
-  comms: 'پیام‌رسانی زنده دپارتمان‌ها',
-  callsheet: 'آفیش امروز و وضعیت حضور',
-  dpr: 'گزارش‌های روزانه صحنه (DPR)',
-  budget: 'پایش بودجه و هزینه داغ (L1)',
+  comms: 'گفت‌وگوی زنده دپارتمان‌ها',
+  callsheet: 'آفیش روزانه و وضعیت حضور',
+  dpr: 'گزارش پایان روز (DPR)',
+  budget: 'بودجه و هزینه‌های روز (L1)',
 };
 
 const SPAN_CLASS_MAP: Record<BentoSpan, string> = {
@@ -96,6 +118,12 @@ const SPAN_LABEL_MAP: Record<BentoSpan, string> = {
 
 export const OverviewDashboard: React.FC<OverviewProps> = ({
   effectiveRole,
+  effectiveDept,
+  effectiveJobTitle,
+  roleSourceLabel,
+  projectTitle = 'کلاکت',
+  accessibleModuleCount,
+  totalModuleCount,
   currentMemberId,
   scenes,
   callSheet,
@@ -110,6 +138,7 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
   deptPackages = [],
   onNavigate,
   onOpenCustomizer,
+  onOpenRoleMatrix,
   onToggleRsvp,
   onToggleStage,
   onNotify,
@@ -124,6 +153,7 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
   } = useWorkspace();
 
   const [editBento, setEditBento] = useState(false);
+  const [selectedSceneStatus, setSelectedSceneStatus] = useState<SceneStatusKey | 'all'>('all');
 
   const isL1 = effectiveRole === 'L1';
   const isL4 = effectiveRole === 'L4';
@@ -185,9 +215,9 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
           <>
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold text-ink font-display">وضعیت سکانس‌ها و تداخل‌های فعال</h2>
+                <h2 className="text-base font-bold text-ink font-display">پیشرفت سکانس‌ها و تداخل‌های فعال</h2>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  همگام‌شده با Stripboard و کال‌شیت روزانه
+                  همگام با تخته زمان‌بندی و آفیش روزانه
                 </p>
               </div>
               <button
@@ -195,13 +225,31 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
                 onClick={() => onNavigate('schedule')}
                 className="text-xs text-accent-text hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
               >
-                مشاهده Stripboard
+                تخته زمان‌بندی
                 <ArrowUpLeft className="w-3.5 h-3.5" />
               </button>
             </div>
 
+            <SceneStatusPieChart
+              scenes={scenes}
+              selectedStatus={selectedSceneStatus}
+              onSelectStatus={setSelectedSceneStatus}
+            />
+
             <div className="divide-y divide-line">
-              {scenes.slice(0, 5).map((scene) => (
+              {(() => {
+                const filteredScenes =
+                  selectedSceneStatus === 'all'
+                    ? scenes
+                    : scenes.filter((s) => s.status === selectedSceneStatus);
+                if (filteredScenes.length === 0) {
+                  return (
+                    <div className="py-5 text-center text-xs text-ink-muted">
+                      سکانسی با این وضعیت ثبت نشده است.
+                    </div>
+                  );
+                }
+                return filteredScenes.slice(0, 5).map((scene) => (
                 <div
                   key={scene.sceneId}
                   className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
@@ -244,7 +292,8 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
                     )}
                   </div>
                 </div>
-              ))}
+                ));
+              })()}
             </div>
           </>
         );
@@ -291,7 +340,7 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
                       <motion.div
                         initial={{ width: 0 }}
                         animate={{ width: `${task.progressPercent}%` }}
-                        transition={{ duration: 0.45, ease: 'easeOut' }}
+                        transition={STUDIO_SPRING_PROGRESS}
                         className={`h-full rounded-full ${
                           task.priority === 'critical' ? 'bg-red-500' : 'bg-accent'
                         }`}
@@ -309,9 +358,9 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
           <>
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold text-ink font-display">پیام‌رسانی زنده دپارتمان‌ها</h2>
+                <h2 className="text-base font-bold text-ink font-display">گفت‌وگوی زنده دپارتمان‌ها</h2>
                 <p className="text-xs text-ink-muted mt-0.5">
-                  آخرین مکاتبات هماهنگی صحنه، تولید و تدوین
+                  آخرین پیام‌های هماهنگی صحنه، تولید و تدوین
                 </p>
               </div>
               <button
@@ -319,7 +368,7 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
                 onClick={() => onNavigate('messaging')}
                 className="text-xs text-accent-text hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
               >
-                ورود به پیام‌رسان
+                گفت‌وگو و اعلان‌ها
                 <ArrowUpLeft className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -377,7 +426,7 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
                 onClick={() => onNavigate('callsheet')}
                 className="text-xs text-accent-text hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
               >
-                کال‌شیت کامل
+                آفیش روزانه
                 <ArrowUpLeft className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -408,7 +457,7 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
                 <motion.div
                   initial={{ width: 0 }}
                   animate={{ width: `${rsvpPercent}%` }}
-                  transition={{ duration: 0.5, ease: 'easeOut' }}
+                  transition={STUDIO_SPRING_PROGRESS}
                   className="h-full bg-accent rounded-full"
                 />
               </div>
@@ -513,27 +562,59 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
   return (
     <div className="studio-stack">
       {/* Contextual Studio Masthead */}
-      <div className="studio-surface rounded-2xl studio-card-pad flex flex-col xl:flex-row xl:items-center xl:justify-between gap-5">
+      <motion.div
+        variants={dashboardMastheadVariants}
+        initial="hidden"
+        animate="show"
+        className="studio-surface rounded-2xl studio-card-pad flex flex-col xl:flex-row xl:items-center xl:justify-between gap-5"
+      >
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
-            <span className="text-accent-text font-semibold">
-              {ROLE_LABELS[effectiveRole].short} · {ROLE_LABELS[effectiveRole].title}
+            <span className="text-accent-text font-semibold tabular-nums-mono">
+              {effectiveRole} · {effectiveJobTitle ?? ROLE_LABELS[effectiveRole].title}
             </span>
+            {effectiveDept && (
+              <>
+                <span aria-hidden="true" className="text-ink-muted">·</span>
+                <span>{DEPARTMENT_LABELS[effectiveDept]}</span>
+              </>
+            )}
             <span aria-hidden="true" className="text-ink-muted">·</span>
-            <span>پروژه سینمایی «سایه‌های نوفل‌لوشاتو»</span>
+            <span>پروژه «{projectTitle}»</span>
             <span aria-hidden="true" className="text-ink-muted">·</span>
-            <span>امروز {formatJalaliDate(new Date(), 'long')}</span>
+            <span>{formatJalaliDate(new Date(), 'long')}</span>
           </div>
           <h1 className="text-2xl lg:text-[26px] font-bold text-ink font-display [text-wrap:balance]">
-            {isL4
-              ? 'میز کار روزانه عوامل صحنه'
-              : 'اتاق فرمان تولید — نمای یکپارچه مدیریت و ارتباطات'}
+            {ROLE_OVERVIEW_META[effectiveRole].headline}
           </h1>
           <p className="text-sm text-ink-secondary max-w-2xl leading-relaxed">
-            {isL4
-              ? 'دسترسی سریع به تایملاین فیلم‌برداری، ساعت آفیش روزانه (کال‌شیت)، پیام‌رسان تیمی و گزارش‌های پایان روز.'
-              : 'پایش زنده سکانس‌ها، تاییدیه آفیش ۵۰ نفره، گفت‌وگوی دپارتمان‌ها و گلوگاه‌های عملیاتی با چیدمان Bento قابل شخصی‌سازی.'}
+            {ROLE_OVERVIEW_META[effectiveRole].summary}
           </p>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-xs text-ink-muted">
+            {roleSourceLabel && (
+              <>
+                <span>{roleSourceLabel}</span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            {accessibleModuleCount !== undefined && totalModuleCount !== undefined && (
+              <>
+                <span className="tabular-nums-mono text-ink-secondary">
+                  {toPersianDigits(accessibleModuleCount)} از {toPersianDigits(totalModuleCount)} بخش در دسترس
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            {onOpenRoleMatrix && (
+              <button
+                type="button"
+                onClick={onOpenRoleMatrix}
+                className="text-accent-text hover:underline cursor-pointer"
+              >
+                مقایسه دسترسی سطوح در این پروژه
+              </button>
+            )}
+          </div>
           {(voiceWasteTasks.length > 0 || (!isL4 && (extras.length > 0 || deptPackages.length > 0))) && (
             <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] tabular-nums-mono text-ink-secondary">
               {voiceWasteTasks.length > 0 && (
@@ -541,7 +622,9 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
                   دیتای پرت باز:{' '}
                   <strong className="text-amber-400">
                     {toPersianDigits(
-                      voiceWasteTasks.filter((v) => v.status !== 'done' && v.status !== 'resolved').length
+                      voiceWasteTasks.filter(
+                        (v) => v.status === 'raw' || v.status === 'suggested' || v.status === 'open'
+                      ).length
                     )}
                   </strong>
                 </span>
@@ -571,27 +654,31 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <motion.button
             type="button"
-            whileTap={{ scale: 0.98 }}
+            whileHover={{ y: -1.5, scale: 1.015, transition: STUDIO_SPRING_HOVER }}
+            whileTap={cardTapMotion}
             onClick={() => onNavigate('callsheet')}
             className="px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-ink font-semibold text-xs sm:text-sm transition-colors whitespace-nowrap cursor-pointer shadow-sm"
           >
-            {isL4 ? 'مشاهده و تایید آفیش امروز' : 'مدیریت کال‌شیت امروز'}
+            {ROLE_OVERVIEW_META[effectiveRole].primaryCta}
           </motion.button>
 
           {!isL4 && (
             <motion.button
               type="button"
-              whileTap={{ scale: 0.98 }}
+              whileHover={{ y: -1.5, scale: 1.015, transition: STUDIO_SPRING_HOVER }}
+              whileTap={cardTapMotion}
               onClick={() => onNavigate('ai')}
               className="px-4 py-2.5 rounded-xl bg-surface-elevated hover:bg-surface-hover border border-line text-ink font-medium text-xs sm:text-sm inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
             >
               <Sparkles className="w-4 h-4 text-accent-text" />
-              اسکن هوشمند گلوگاه‌ها
+              تحلیل هوشمند گلوگاه‌ها
             </motion.button>
           )}
 
-          <button
+          <motion.button
             type="button"
+            whileHover={{ y: -1.5, scale: 1.015, transition: STUDIO_SPRING_HOVER }}
+            whileTap={cardTapMotion}
             onClick={() => setEditBento((v) => !v)}
             className={`px-3.5 py-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
               editBento
@@ -601,9 +688,9 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
           >
             <LayoutGrid className="w-3.5 h-3.5" />
             <span>{editBento ? 'پایان ویرایش Bento' : 'چیدمان Bento'}</span>
-          </button>
+          </motion.button>
         </div>
-      </div>
+      </motion.div>
 
       {/* Bento Customization & Role Presets Bar (Appears smoothly in Edit Mode) */}
       <AnimatePresence>
@@ -680,14 +767,20 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Primary KPI Strip (Single Elevation, Tabular Figures, Tactile Hover) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      {/* Primary KPI Strip (Staggered Spring Entrance + Tactile Hover Lift) */}
+      <motion.div
+        variants={dashboardStaggerContainer}
+        initial="hidden"
+        animate="show"
+        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
+      >
         <motion.button
           type="button"
-          whileHover={{ y: -2 }}
-          whileTap={{ scale: 0.985 }}
+          variants={dashboardCardVariants}
+          whileHover={kpiHoverMotion}
+          whileTap={cardTapMotion}
           onClick={() => onNavigate('callsheet')}
-          className="text-right studio-surface hover:border-accent-border rounded-2xl studio-card-pad transition-colors cursor-pointer space-y-3"
+          className="text-right studio-surface hover:border-accent-border hover:shadow-md rounded-2xl studio-card-pad transition-[border-color,box-shadow] cursor-pointer space-y-3 will-change-transform"
         >
           <div className="flex items-center justify-between text-xs text-ink-secondary">
             <span>آمادگی آفیش روز {toPersianDigits(callSheet?.shootDay ?? 12)}</span>
@@ -702,19 +795,22 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
             </span>
           </div>
           <div className="h-1.5 w-full bg-surface-inset rounded-full overflow-hidden">
-            <div
-              className="h-full bg-accent transition-all duration-300 rounded-full"
-              style={{ width: `${rsvpPercent}%` }}
+            <motion.div
+              initial={{ width: 0 }}
+              animate={{ width: `${rsvpPercent}%` }}
+              transition={STUDIO_SPRING_PROGRESS}
+              className="h-full bg-accent rounded-full"
             />
           </div>
         </motion.button>
 
         <motion.button
           type="button"
-          whileHover={{ y: -2 }}
-          whileTap={{ scale: 0.985 }}
+          variants={dashboardCardVariants}
+          whileHover={kpiHoverMotion}
+          whileTap={cardTapMotion}
           onClick={() => onNavigate('schedule')}
-          className="text-right studio-surface hover:border-accent-border rounded-2xl studio-card-pad transition-colors cursor-pointer space-y-3"
+          className="text-right studio-surface hover:border-accent-border hover:shadow-md rounded-2xl studio-card-pad transition-[border-color,box-shadow] cursor-pointer space-y-3 will-change-transform"
         >
           <div className="flex items-center justify-between text-xs text-ink-secondary">
             <span>تایملاین و سکانس‌ها</span>
@@ -734,10 +830,11 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
         {!isL4 ? (
           <motion.button
             type="button"
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.985 }}
+            variants={dashboardCardVariants}
+            whileHover={kpiHoverMotion}
+            whileTap={cardTapMotion}
             onClick={() => onNavigate('tasks')}
-            className="text-right studio-surface hover:border-accent-border rounded-2xl studio-card-pad transition-colors cursor-pointer space-y-3"
+            className="text-right studio-surface hover:border-accent-border hover:shadow-md rounded-2xl studio-card-pad transition-[border-color,box-shadow] cursor-pointer space-y-3 will-change-transform"
           >
             <div className="flex items-center justify-between text-xs text-ink-secondary">
               <span>وظایف فعال دپارتمان‌ها</span>
@@ -756,10 +853,11 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
         ) : (
           <motion.button
             type="button"
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.985 }}
+            variants={dashboardCardVariants}
+            whileHover={kpiHoverMotion}
+            whileTap={cardTapMotion}
             onClick={() => onNavigate('dpr')}
-            className="text-right studio-surface hover:border-accent-border rounded-2xl studio-card-pad transition-colors cursor-pointer space-y-3"
+            className="text-right studio-surface hover:border-accent-border hover:shadow-md rounded-2xl studio-card-pad transition-[border-color,box-shadow] cursor-pointer space-y-3 will-change-transform"
           >
             <div className="flex items-center justify-between text-xs text-ink-secondary">
               <span>گزارش روزانه صحنه (DPR)</span>
@@ -787,10 +885,11 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
         {isL1 ? (
           <motion.button
             type="button"
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.985 }}
+            variants={dashboardCardVariants}
+            whileHover={kpiHoverMotion}
+            whileTap={cardTapMotion}
             onClick={() => onNavigate('budget')}
-            className="text-right studio-surface hover:border-accent-border rounded-2xl studio-card-pad transition-colors cursor-pointer space-y-3"
+            className="text-right studio-surface hover:border-accent-border hover:shadow-md rounded-2xl studio-card-pad transition-[border-color,box-shadow] cursor-pointer space-y-3 will-change-transform"
           >
             <div className="flex items-center justify-between text-xs text-ink-secondary">
               <span>بودجه + هزینه داغ (L1)</span>
@@ -809,10 +908,11 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
         ) : (
           <motion.button
             type="button"
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.985 }}
+            variants={dashboardCardVariants}
+            whileHover={kpiHoverMotion}
+            whileTap={cardTapMotion}
             onClick={() => onNavigate('messaging')}
-            className="text-right studio-surface hover:border-accent-border rounded-2xl studio-card-pad transition-colors cursor-pointer space-y-3"
+            className="text-right studio-surface hover:border-accent-border hover:shadow-md rounded-2xl studio-card-pad transition-[border-color,box-shadow] cursor-pointer space-y-3 will-change-transform"
           >
             <div className="flex items-center justify-between text-xs text-ink-secondary">
               <span>پیام‌رسان دپارتمان‌ها</span>
@@ -826,18 +926,25 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
             </div>
           </motion.button>
         )}
-      </div>
+      </motion.div>
 
       {/* Customizable 12-Column Spring Bento Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <motion.div
+        variants={dashboardStaggerContainer}
+        initial="hidden"
+        animate="show"
+        className="grid grid-cols-1 lg:grid-cols-12 gap-5"
+      >
         {visibleWidgets.map((widget, idx) => (
           <motion.section
             key={widget.id}
             layout
-            transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+            variants={dashboardCardVariants}
+            whileHover={editBento ? undefined : bentoHoverMotion}
+            transition={STUDIO_SPRING_CARD}
             className={`${
               SPAN_CLASS_MAP[widget.span] ?? 'lg:col-span-5'
-            } studio-surface rounded-2xl studio-card-pad space-y-4 ${
+            } studio-surface rounded-2xl studio-card-pad space-y-4 transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-lg will-change-transform ${
               editBento ? 'ring-1 ring-accent-border' : ''
             }`}
           >
@@ -887,7 +994,7 @@ export const OverviewDashboard: React.FC<OverviewProps> = ({
             {renderWidgetBody(widget.id)}
           </motion.section>
         ))}
-      </div>
+      </motion.div>
     </div>
   );
 };

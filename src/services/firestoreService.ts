@@ -19,6 +19,15 @@ import {
   OperationType,
   PROJECT_ID,
 } from '../firebase';
+import {
+  buildNewProjectDocs,
+  sanitizeProjectPatch,
+} from '../domain/projectPayload';
+import {
+  aggregateProjectPendingCounts,
+  ProjectPendingCounts,
+  readProjectSeenTimestamp,
+} from '../domain/projectHubBadges';
 import { buildSeedDatasets, INITIAL_50_CREW } from '../data/seedData';
 import { buildSeedStoryboardShots } from '../data/storyboardCatalog';
 import {
@@ -114,34 +123,41 @@ export async function ensureUserAndSeedWorkspace(
   const userRef = doc(db, 'users', uid);
   const isBootAdmin = email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
 
-  let account: UserAccount;
+  let account: UserAccount | null = null;
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
       account = snap.data() as UserAccount;
-    } else {
-      const roleLevel: RoleLevel = isBootAdmin ? 'L1' : 'L4';
-      const department: DepartmentId = isBootAdmin ? 'management' : 'crew';
-      const newProfile = {
-        uid,
-        displayName: clip(displayName || 'عضو تیم فیلم‌سازی', 120),
-        roleLevel,
-        department,
-        crewMemberId: isBootAdmin ? 'crew_01' : '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+  }
+
+  if (!account) {
+    const roleLevel: RoleLevel = isBootAdmin ? 'L1' : 'L4';
+    const department: DepartmentId = isBootAdmin ? 'management' : 'crew';
+    const safeDisplayName = clip(displayName, 120) || 'عضو تیم فیلم‌سازی';
+    const newProfile = {
+      uid,
+      displayName: safeDisplayName,
+      roleLevel,
+      department,
+      crewMemberId: isBootAdmin ? 'crew_01' : '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    try {
       await setDoc(userRef, newProfile);
       account = {
         uid,
-        displayName: newProfile.displayName,
+        displayName: safeDisplayName,
         roleLevel,
         department,
         crewMemberId: newProfile.crewMemberId,
       };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${uid}`);
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
   }
 
   // If L1 admin, non-destructively ensure V1 & V2 seed documents exist on clacket_main
@@ -554,130 +570,84 @@ export async function createProject(
   withStarterTemplate = true
 ): Promise<string> {
   const projectId = makeSafeId('proj');
-  try {
-    await setDoc(doc(db, 'projects', projectId), {
+  const crewId = makeSafeId('crew');
+  const sceneId = makeSafeId('scene');
+  const callSheetId = makeSafeId('cs');
+  const budgetId = makeSafeId('bud');
+  const messageId = makeSafeId('msg');
+
+  // Validate and sanitize every field against firestore.rules before committing
+  const docs = buildNewProjectDocs({
+    ownerUid,
+    ownerName,
+    payload,
+    withStarterTemplate,
+    ids: {
       projectId,
-      ownerId: ownerUid,
-      title: clip(payload.title, 160),
-      productionType: payload.productionType,
-      status: payload.status,
-      directorName: clip(payload.directorName, 120),
-      startDateIso: clip(payload.startDateIso, 32),
-      summary: clip(payload.summary, 600),
+      crewId,
+      sceneId,
+      callSheetId,
+      budgetId,
+      messageId,
+    },
+  });
+
+  const errorPath = withStarterTemplate
+    ? `projects/${projectId} (atomic starter batch)`
+    : `projects/${projectId}`;
+
+  try {
+    const batch = writeBatch(db);
+
+    batch.set(doc(db, 'projects', projectId), {
+      ...docs.project,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
-    if (withStarterTemplate) {
-      const todayIso = payload.startDateIso || new Date().toISOString().slice(0, 10);
-      const batch = writeBatch(db);
-
-      const crewId = makeSafeId('crew');
-      batch.set(doc(db, 'crewMembers', crewId), {
-        memberId: crewId,
-        ownerId: ownerUid,
-        projectId,
-        name: clip(ownerName || payload.directorName, 120),
-        jobTitle: 'تهیه‌کننده و مدیر پروژه',
-        roleLevel: 'L1',
-        department: 'management',
-        status: 'on_set',
-        tasksCompleted: 0,
-        onTimeRate: 100,
-        stagesLogged: 0,
-        avgRsvpMinutes: 2,
-        assignedUid: ownerUid,
+    if (docs.starterCrew) {
+      batch.set(doc(db, 'crewMembers', docs.starterCrew.memberId), {
+        ...docs.starterCrew,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-
-      const sceneId = makeSafeId('scene');
-      batch.set(doc(db, 'scheduleScenes', sceneId), {
-        sceneId,
-        ownerId: ownerUid,
-        projectId,
-        sceneNumber: '01',
-        title: `سکانس افتتاحیه — ${clip(payload.title, 100)}`,
-        intExt: 'INT',
-        dayNight: 'DAY',
-        eighths: 16,
-        shootDay: 1,
-        shootDateIso: todayIso,
-        phase: 'pre_production',
-        location: 'لوکیشن اصلی روز اول',
-        department: 'cinematography',
-        status: 'scheduled',
-        conflictNote: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      const csId = makeSafeId('cs');
-      batch.set(doc(db, 'callSheets', csId), {
-        callSheetId: csId,
-        ownerId: ownerUid,
-        projectId,
-        shootDay: 1,
-        dateIso: todayIso,
-        title: `آفیش روز اول — ${clip(payload.title, 100)}`,
-        location: 'لوکیشن اصلی روز اول',
-        locationAddress: 'تهران — هماهنگی از طریق دفتر تولید',
-        weatherSummary: 'صاف و معتدل',
-        sunrise: '۰۶:۳۰',
-        sunset: '۱۸:۰۰',
-        generalCallTime: '۰۷:۰۰',
-        deptCallTimes: {
-          management: '۰۶:۳۰',
-          production: '۰۶:۰۰',
-          cinematography: '۰۶:۴۵',
-          art_support: '۰۶:۳۰',
-          editing: '۰۹:۰۰',
-          crew: '۰۷:۰۰',
-        },
-        sceneIds: [sceneId],
-        safetyNotes: 'جلسه توجیهی ایمنی سرصحنه ۱۵ دقیقه پیش از شروع فیلم‌برداری برگزار می‌شود.',
-        published: false,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      const budId = makeSafeId('bud');
-      batch.set(doc(db, 'budgetItems', budId), {
-        itemId: budId,
-        ownerId: ownerUid,
-        projectId,
-        accountCode: '100-ATL',
-        category: 'ATL',
-        department: 'management',
-        title: 'پیش‌تولید، فیلم‌نامه و کارگردانی',
-        plannedToman: 1_500_000_000,
-        actualToman: 0,
-        hotCostToman: 0,
-        notes: 'ردیف پایه ایجادشده همراه با پروژه جدید',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      const msgId = makeSafeId('msg');
-      batch.set(doc(db, 'messages', msgId), {
-        messageId: msgId,
-        ownerId: ownerUid,
-        projectId,
-        channel: 'general',
-        senderUid: ownerUid,
-        senderName: clip(ownerName || 'مدیر پروژه', 120),
-        senderRole: 'L1',
-        body: `فضای کاری پروژه «${clip(payload.title, 120)}» ایجاد شد. خوش آمدید!`,
-        linkedTaskTitle: '',
-        createdAt: serverTimestamp(),
-      });
-
-      await batch.commit();
     }
 
+    if (docs.starterScene) {
+      batch.set(doc(db, 'scheduleScenes', docs.starterScene.sceneId), {
+        ...docs.starterScene,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (docs.starterCallSheet) {
+      batch.set(doc(db, 'callSheets', docs.starterCallSheet.callSheetId), {
+        ...docs.starterCallSheet,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (docs.starterBudgetItem) {
+      batch.set(doc(db, 'budgetItems', docs.starterBudgetItem.itemId), {
+        ...docs.starterBudgetItem,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (docs.starterMessage) {
+      batch.set(doc(db, 'messages', docs.starterMessage.messageId), {
+        ...docs.starterMessage,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
     return projectId;
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `projects/${projectId}`);
+    handleFirestoreError(err, OperationType.CREATE, errorPath);
   }
 }
 
@@ -1433,13 +1403,29 @@ export async function toggleAutomationRule(ruleId: string, enabled: boolean, run
 
 export async function updateCrewMemberStatusOrRole(
   memberId: string,
-  patch: Partial<Pick<CrewMember, 'roleLevel' | 'department' | 'status' | 'tasksCompleted' | 'stagesLogged'>>
+  patch: Partial<
+    Pick<
+      CrewMember,
+      'roleLevel' | 'department' | 'status' | 'tasksCompleted' | 'stagesLogged' | 'jobTitle' | 'assignedUid'
+    >
+  >
 ): Promise<void> {
+  const clean: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.roleLevel !== undefined) clean.roleLevel = patch.roleLevel;
+  if (patch.department !== undefined) clean.department = patch.department;
+  if (patch.status !== undefined) clean.status = patch.status;
+  if (patch.tasksCompleted !== undefined) clean.tasksCompleted = patch.tasksCompleted;
+  if (patch.stagesLogged !== undefined) clean.stagesLogged = patch.stagesLogged;
+  if (patch.jobTitle !== undefined && patch.jobTitle.trim()) {
+    clean.jobTitle = clip(patch.jobTitle, 120);
+  }
+  if (patch.assignedUid !== undefined) {
+    clean.assignedUid = clip(patch.assignedUid, 128);
+  }
   try {
-    await updateDoc(doc(db, 'crewMembers', memberId), {
-      ...patch,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'crewMembers', memberId), clean);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `crewMembers/${memberId}`);
   }
@@ -2421,23 +2407,33 @@ export async function createVoiceWasteTask(
   payload: Omit<VoiceWasteTask, 'wasteId' | 'ownerId' | 'projectId' | 'createdAt' | 'updatedAt'>
 ): Promise<string> {
   const wasteId = makeSafeId('waste');
+  const docData: Record<string, unknown> = {
+    wasteId,
+    ownerId: ownerUid,
+    projectId,
+    title: clip(payload.title, 180),
+    department: payload.department,
+    sceneNumber: clip(payload.sceneNumber, 24),
+    urgency: payload.urgency,
+    source: payload.source,
+    transcript: clip(payload.transcript, 800),
+    status: payload.status,
+    createdByUid: payload.createdByUid,
+    createdByName: clip(payload.createdByName, 120),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (payload.assigneeName !== undefined && payload.assigneeName.trim()) {
+    docData.assigneeName = clip(payload.assigneeName, 120);
+  }
+  if (payload.approvedByName !== undefined && payload.approvedByName.trim()) {
+    docData.approvedByName = clip(payload.approvedByName, 120);
+  }
+  if (payload.linkedTaskId !== undefined && payload.linkedTaskId.trim()) {
+    docData.linkedTaskId = clip(payload.linkedTaskId, 128);
+  }
   try {
-    await setDoc(doc(db, 'voiceWasteTasks', wasteId), {
-      wasteId,
-      ownerId: ownerUid,
-      projectId,
-      title: clip(payload.title, 180),
-      department: payload.department,
-      sceneNumber: clip(payload.sceneNumber, 24),
-      urgency: payload.urgency,
-      source: payload.source,
-      transcript: clip(payload.transcript, 800),
-      status: payload.status,
-      createdByUid: payload.createdByUid,
-      createdByName: clip(payload.createdByName, 120),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'voiceWasteTasks', wasteId), docData);
     return wasteId;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `voiceWasteTasks/${wasteId}`);
@@ -2453,6 +2449,56 @@ export async function updateVoiceWasteTaskStatus(
       status,
       updatedAt: serverTimestamp(),
     });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `voiceWasteTasks/${wasteId}`);
+  }
+}
+
+export async function updateVoiceWasteEntry(
+  wasteId: string,
+  patch: Partial<
+    Pick<
+      VoiceWasteTask,
+      | 'title'
+      | 'department'
+      | 'sceneNumber'
+      | 'urgency'
+      | 'status'
+      | 'assigneeName'
+      | 'approvedByName'
+      | 'linkedTaskId'
+    >
+  >
+): Promise<void> {
+  const clean: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.title !== undefined && patch.title.trim()) {
+    clean.title = clip(patch.title, 180);
+  }
+  if (patch.department !== undefined) {
+    clean.department = patch.department;
+  }
+  if (patch.sceneNumber !== undefined) {
+    clean.sceneNumber = clip(patch.sceneNumber, 24);
+  }
+  if (patch.urgency !== undefined) {
+    clean.urgency = patch.urgency;
+  }
+  if (patch.status !== undefined) {
+    clean.status = patch.status;
+  }
+  if (patch.assigneeName !== undefined) {
+    clean.assigneeName = clip(patch.assigneeName, 120);
+  }
+  if (patch.approvedByName !== undefined) {
+    clean.approvedByName = clip(patch.approvedByName, 120);
+  }
+  if (patch.linkedTaskId !== undefined) {
+    clean.linkedTaskId = clip(patch.linkedTaskId, 128);
+  }
+  try {
+    await updateDoc(doc(db, 'voiceWasteTasks', wasteId), clean);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `voiceWasteTasks/${wasteId}`);
   }
@@ -2541,13 +2587,10 @@ export async function updateProject(
   projectId: string,
   patch: Partial<Pick<ClacketProject, 'title' | 'productionType' | 'status' | 'directorName' | 'startDateIso' | 'summary'>>
 ): Promise<void> {
-  const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
-  if (patch.title !== undefined) clean.title = clip(patch.title, 160);
-  if (patch.productionType !== undefined) clean.productionType = patch.productionType;
-  if (patch.status !== undefined) clean.status = patch.status;
-  if (patch.directorName !== undefined) clean.directorName = clip(patch.directorName, 120);
-  if (patch.startDateIso !== undefined) clean.startDateIso = clip(patch.startDateIso, 32);
-  if (patch.summary !== undefined) clean.summary = clip(patch.summary, 600);
+  const clean: Record<string, unknown> = {
+    ...sanitizeProjectPatch(patch),
+    updatedAt: serverTimestamp(),
+  };
   try {
     await updateDoc(doc(db, 'projects', projectId), clean);
   } catch (err) {
@@ -2913,4 +2956,70 @@ export async function deleteDitBackupLog(backupId: string): Promise<void> {
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `ditBackupLogs/${backupId}`);
   }
+}
+
+export async function fetchProjectPendingSummaries(
+  uid: string,
+  roleLevel: RoleLevel,
+  projectIds: string[]
+): Promise<Record<string, ProjectPendingCounts>> {
+  const results: Record<string, ProjectPendingCounts> = {};
+  if (!uid || projectIds.length === 0) return results;
+
+  // Bounded one-time reads per project (strictly compliant with RBAC list rules & quota budget)
+  const cappedIds = projectIds.slice(0, 20);
+
+  await Promise.all(
+    cappedIds.map(async (projectId) => {
+      try {
+        const taskConstraints =
+          roleLevel === 'L1'
+            ? [where('projectId', '==', projectId), limit(60)]
+            : roleLevel === 'L2'
+              ? [where('projectId', '==', projectId), where('visibility', 'in', ['l1_l2', 'l1_l3', 'all_crew']), limit(60)]
+              : roleLevel === 'L3'
+                ? [where('projectId', '==', projectId), where('visibility', 'in', ['l1_l3', 'all_crew']), limit(60)]
+                : [where('projectId', '==', projectId), where('visibility', '==', 'all_crew'), limit(60)];
+
+        const messageConstraints =
+          roleLevel === 'L1'
+            ? [where('projectId', '==', projectId), limit(50)]
+            : roleLevel === 'L2' || roleLevel === 'L3'
+              ? [where('projectId', '==', projectId), where('channel', 'in', ['general', 'production', 'cinematography', 'editing', 'art_support']), limit(50)]
+              : [where('projectId', '==', projectId), where('channel', '==', 'general'), limit(50)];
+
+        const [taskSnap, msgSnap, notifSnap] = await Promise.all([
+          getDocs(query(collection(db, 'tasks'), ...taskConstraints)).catch(() => null),
+          getDocs(query(collection(db, 'messages'), ...messageConstraints)).catch(() => null),
+          getDocs(query(collection(db, 'notifications'), where('projectId', '==', projectId), limit(50))).catch(() => null),
+        ]);
+
+        const tasks = taskSnap ? taskSnap.docs.map((d) => d.data() as { status?: string }) : [];
+        const messages = msgSnap
+          ? msgSnap.docs.map((d) => d.data() as { senderUid?: string; createdAt?: unknown })
+          : [];
+        const notifications = notifSnap
+          ? notifSnap.docs.map((d) => d.data() as { readByUids?: string[] })
+          : [];
+
+        results[projectId] = aggregateProjectPendingCounts({
+          uid,
+          lastSeenMs: readProjectSeenTimestamp(uid, projectId),
+          tasks,
+          messages,
+          notifications,
+        });
+      } catch {
+        // Non-blocking badge fetch so project hub always renders smoothly
+        results[projectId] = {
+          pendingTasks: 0,
+          unseenMessages: 0,
+          unreadNotifications: 0,
+          total: 0,
+        };
+      }
+    })
+  );
+
+  return results;
 }

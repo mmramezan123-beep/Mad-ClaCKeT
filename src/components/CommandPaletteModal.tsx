@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   ArrowUpLeft,
   Bot,
   Clapperboard,
@@ -43,7 +44,8 @@ export type PaletteQuickAction =
   | 'print_breakdown'
   | 'open_customizer'
   | 'open_voice_waste'
-  | 'open_copilot';
+  | 'open_copilot'
+  | 'open_google_tasks';
 
 export interface PaletteNavOption {
   id: string;
@@ -133,8 +135,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     items.push({
       id: 'act:print_callsheet',
       category: 'عملیات فوری',
-      title: 'چاپ / خروجی PDF آفیش روز (کال‌شیت)',
-      subtitle: 'تولید نسخه چاپی استاندارد با بیمارستان، پارکینگ و زمان‌بندی',
+      title: 'چاپ آفیش روزانه',
+      subtitle: 'خروجی چاپی استاندارد با نشانی لوکیشن، ساعت حضور و بیمارستان',
       icon: <Printer className="w-4 h-4 text-amber-400" />,
       onSelect: () => {
         onTriggerAction('print_callsheet');
@@ -144,8 +146,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     items.push({
       id: 'act:print_shotlist',
       category: 'عملیات فوری',
-      title: 'چاپ شات‌لیست و استوری‌بورد',
-      subtitle: 'خروجی چاپی جدول پلان‌ها، لنزها و زاویه دوربین',
+      title: 'چاپ شات‌لیست و دکوپاژ',
+      subtitle: 'جدول چاپی پلان‌ها، لنزها و زاویه دوربین',
       icon: <Printer className="w-4 h-4 text-emerald-400" />,
       onSelect: () => {
         onTriggerAction('print_shotlist');
@@ -156,7 +158,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       items.push({
         id: 'act:print_equipment',
         category: 'عملیات فوری',
-        title: 'چاپ لیست تجهیزات و کرایه روزانه',
+        title: 'چاپ فهرست تجهیزات و اجاره',
         subtitle: 'برگه تحویل و کنترل فنی دوربین، نور و صدا',
         icon: <Package className="w-4 h-4 text-sky-400" />,
         onSelect: () => {
@@ -167,8 +169,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       items.push({
         id: 'act:print_breakdown',
         category: 'عملیات فوری',
-        title: 'چاپ برگه تجزیه عناصر فیلم‌نامه (Breakdown)',
-        subtitle: 'فهرست کامل عناصر ۹گانه صحنه به تفکیک سکانس و دپارتمان',
+        title: 'چاپ برگه تفکیک فیلم‌نامه',
+        subtitle: 'فهرست کامل عناصر صحنه به تفکیک سکانس و دپارتمان',
         icon: <Printer className="w-4 h-4 text-violet-400" />,
         onSelect: () => {
           onTriggerAction('print_breakdown');
@@ -179,11 +181,22 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     items.push({
       id: 'act:print_tasks',
       category: 'عملیات فوری',
-      title: 'چاپ جدول زمان‌بندی وظایف تولید (Tasks)',
-      subtitle: 'خروجی چاپی وظایف قابل مشاهده، مسئولین و درصد پیشرفت',
+      title: 'چاپ فهرست پیگیری وظایف',
+      subtitle: 'خروجی چاپی کارهای قابل مشاهده، مسئولین و درصد پیشرفت',
       icon: <Printer className="w-4 h-4 text-teal-400" />,
       onSelect: () => {
         onTriggerAction('print_tasks');
+        onClose();
+      },
+    });
+    items.push({
+      id: 'act:open_google_tasks',
+      category: 'عملیات فوری',
+      title: 'همگام‌سازی دوطرفه با Google Tasks',
+      subtitle: 'انتخاب یا ساخت لیست و همگام‌سازی تأییدمحور تسک‌ها با حساب گوگل',
+      icon: <ArrowLeftRight className="w-4 h-4 text-amber-400" />,
+      onSelect: () => {
+        onTriggerAction('open_google_tasks');
         onClose();
       },
     });
@@ -191,8 +204,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       items.push({
         id: 'act:print_budget',
         category: 'عملیات فوری',
-        title: 'چاپ خلاصه بودجه و هزینه داغ (L1)',
-        subtitle: 'نسخه چاپی رسمی بودجه مصوب، واقعی و انحراف به تومان',
+        title: 'چاپ خلاصه بودجه و هزینه‌های روز',
+        subtitle: 'نسخه چاپی رسمی برآورد، هزینه واقعی و انحراف به تومان',
         icon: <Printer className="w-4 h-4 text-rose-400" />,
         onSelect: () => {
           onTriggerAction('print_budget');
@@ -214,8 +227,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     items.push({
       id: 'act:voice_waste',
       category: 'عملیات فوری',
-      title: 'ثبت دیتای پرت صوتی سر صحنه (Voice Waste)',
-      subtitle: 'ضبط سریع گزارش صوتی یا متنی با پشتیبانی آفلاین و دسته‌بندی AI',
+      title: 'ثبت گزارش صوتی سر صحنه',
+      subtitle: 'ضبط سریع یادداشت صوتی یا متنی با پشتیبانی آفلاین',
       icon: <Mic className="w-4 h-4 text-rose-400" />,
       onSelect: () => {
         onTriggerAction('open_voice_waste');
@@ -225,8 +238,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     items.push({
       id: 'act:copilot',
       category: 'عملیات فوری',
-      title: 'دستیار هوشمند کارگردان (Director Copilot)',
-      subtitle: 'پرسش‌وپاسخ لحظه‌ای بر اساس داده‌های زنده سکانس، راش و صحنه',
+      title: 'دستیار هوشمند کارگردان',
+      subtitle: 'پاسخ‌گویی زنده بر اساس داده‌های سکانس، برداشت و صحنه',
       icon: <Bot className="w-4 h-4 text-amber-400" />,
       onSelect: () => {
         onTriggerAction('open_copilot');

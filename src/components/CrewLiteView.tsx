@@ -64,7 +64,12 @@ export const CrewLiteView: React.FC<CrewLiteViewProps> = ({
   }, [shots]);
 
   const deptWaste = useMemo(
-    () => voiceWasteTasks.filter((t) => t.department === activeDept && t.status === 'open'),
+    () =>
+      voiceWasteTasks.filter(
+        (t) =>
+          t.department === activeDept &&
+          (t.status === 'open' || t.status === 'raw' || t.status === 'suggested' || t.status === 'assigned')
+      ),
     [voiceWasteTasks, activeDept]
   );
 

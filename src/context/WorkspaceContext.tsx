@@ -75,8 +75,8 @@ export const DEFAULT_BENTO_WIDGETS: BentoWidgetConfig[] = [
 export const ROLE_WORKSPACE_PRESETS: RolePresetDefinition[] = [
   {
     id: 'director',
-    title: 'کارگردانی و استوری‌برد',
-    subtitle: 'تمرکز روی ویزور اپتیکال، نوار جمع‌شونده و پایش تداخل سکانس‌ها',
+    title: 'کارگردانی و دکوپاژ',
+    subtitle: 'تمرکز روی دکوپاژ و دوربین، نوار جمع‌شونده و پایش تداخل سکانس‌ها',
     recommendedTab: 'storyboard',
     patch: {
       themeMode: 'cinema_dark',
@@ -98,7 +98,7 @@ export const ROLE_WORKSPACE_PRESETS: RolePresetDefinition[] = [
   {
     id: 'producer',
     title: 'مدیریت تولید و بودجه',
-    subtitle: 'چگالی بالا برای پایش هزینه داغ، آفیش ۵۰ نفر و Stripboard',
+    subtitle: 'چگالی بالا برای پایش هزینه‌های روز، آفیش روزانه و تخته زمان‌بندی',
     recommendedTab: 'overview',
     patch: {
       themeMode: 'cinema_dark',
@@ -119,8 +119,8 @@ export const ROLE_WORKSPACE_PRESETS: RolePresetDefinition[] = [
   },
   {
     id: 'editorial',
-    title: 'تدوین و پست‌پروداکشن',
-    subtitle: 'پالت تاریک دقیق با تاکید فیروزه‌ای، محوریت پایپ‌لاین تسک و راش',
+    title: 'تدوین و پس‌تولید',
+    subtitle: 'پالت تاریک دقیق با تاکید فیروزه‌ای، محوریت پیگیری وظایف و بازبینی راش',
     recommendedTab: 'tasks',
     patch: {
       themeMode: 'oled_night',
@@ -141,8 +141,8 @@ export const ROLE_WORKSPACE_PRESETS: RolePresetDefinition[] = [
   },
   {
     id: 'onset',
-    title: 'سرصحنه و پیام‌رسانی سریع',
-    subtitle: 'خوانایی حداکثری زیر نور روز، دسترسی سریع به آفیش و گفت‌وگو',
+    title: 'سر صحنه و گفت‌وگوی سریع',
+    subtitle: 'خوانایی بالا زیر نور روز، دسترسی سریع به آفیش روزانه و اعلان‌ها',
     recommendedTab: 'messaging',
     patch: {
       themeMode: 'daylight',

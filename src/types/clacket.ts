@@ -354,51 +354,51 @@ export interface AiAnalysisResponse {
 }
 
 export const DEPARTMENT_LABELS: Record<DepartmentId, string> = {
-  management: 'کارگردانی و مدیریت پروژه',
-  production: 'دپارتمان تولید',
-  cinematography: 'دپارتمان فیلم‌برداری',
-  editing: 'دپارتمان تدوین و پس‌تولید',
-  art_support: 'تیم هنری و پشتیبانی',
-  crew: 'عوامل صحنه و اجرا',
+  management: 'کارگردانی و مدیریت کل',
+  production: 'تولید و برنامه‌ریزی',
+  cinematography: 'فیلم‌برداری و نور',
+  editing: 'تدوین و پس‌تولید',
+  art_support: 'صحنه، لباس و پشتیبانی',
+  crew: 'عوامل اجرا و صحنه',
 };
 
 export const ROLE_LABELS: Record<RoleLevel, { short: string; title: string; count: number; desc: string }> = {
   L1: {
     short: 'L1',
-    title: 'فرماندهی و مدیریت ارشد',
+    title: 'مدیریت کل و کارگردانی',
     count: 3,
-    desc: 'دسترسی کامل مالی، فنی، اتومیشن و کنترل نهایی (ادمین، کارگردان، دستیار کارگردان)',
+    desc: 'کنترل کامل برنامه، بودجه و هزینه‌های روز، تحلیل هوشمند، مدیریت اعضا و تایید نهایی',
   },
   L2: {
     short: 'L2',
-    title: 'مدیران اجرایی دپارتمان',
+    title: 'مدیران دپارتمان',
     count: 3,
-    desc: 'برنامه تولید، فایل‌های دپارتمان و پایش عملکرد تیم (مدیر تولید، فیلم‌برداری، تدوین)',
+    desc: 'برنامه‌ریزی و پیگیری تیم، تجهیزات، آفیش، بایگانی دپارتمان و ساعت‌کار بدون بودجه محرمانه',
   },
   L3: {
     short: 'L3',
-    title: 'پشتیبانی، دستیاران و هنری',
+    title: 'دستیاران و گروه هنری',
     count: 11,
-    desc: 'دسترسی فقط‌خواندنی اسناد، ثبت مراحل تسک‌ها، آفیش و چت دپارتمان',
+    desc: 'تکمیل تفکیک فیلم‌نامه، ثبت برداشت و مراحل کارها و مشاهده فقط‌خواندنی اسناد و راش‌ها',
   },
   L4: {
     short: 'L4',
-    title: 'عوامل اجرایی و صحنه',
+    title: 'عوامل اجرا و صحنه',
     count: 33,
-    desc: 'مشاهده تایملاین تولید، کال‌شیت/آفیش روزانه (RSVP) و گزارش‌های روزانه صحنه',
+    desc: 'مشاهده آفیش روزانه و تایید حضور، برنامه سکانس‌ها، لوکیشن، کارهای شخصی و گفت‌وگوی تیمی',
   },
 };
 
 export const PHASE_LABELS: Record<ProductionPhase, string> = {
   pre_production: 'پیش‌تولید',
   production: 'فیلم‌برداری',
-  post_production: 'پست‌پروداکشن',
+  post_production: 'پس‌تولید',
 };
 
 export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
-  queued: 'در صف اجرا',
-  in_progress: 'در حال انجام',
-  pending_review: 'آماده بازبینی',
+  queued: 'در صف انجام',
+  in_progress: 'در حال اجرا',
+  pending_review: 'منتظر تایید',
   revision: 'نیازمند اصلاح',
   approved: 'تایید نهایی',
 };
@@ -476,7 +476,19 @@ export interface StoryboardShot {
 // Clacket V2 Entities (Multi-Project, Breakdown, DOOD, Continuity, Dailies)
 // =========================================================================
 
-export type ProductionType = 'feature' | 'series' | 'commercial' | 'documentary';
+export type ProductionType =
+  | 'feature'
+  | 'series'
+  | 'commercial'
+  | 'documentary'
+  | 'short_film'
+  | 'music_video'
+  | 'animation'
+  | 'telefilm'
+  | 'web_show'
+  | 'corporate'
+  | 'educational'
+  | 'stage_event';
 export type ProjectLifecycleStatus = 'pre_production' | 'shooting' | 'post_production' | 'wrapped';
 
 export interface ClacketProject {
@@ -495,8 +507,16 @@ export interface ClacketProject {
 export const PRODUCTION_TYPE_LABELS: Record<ProductionType, string> = {
   feature: 'فیلم سینمایی بلند',
   series: 'سریال نمایش خانگی',
-  commercial: 'تیزر تبلیغاتی',
+  short_film: 'فیلم کوتاه',
+  telefilm: 'تله‌فیلم',
   documentary: 'مستند بلند',
+  animation: 'انیمیشن و پویانمایی',
+  commercial: 'تیزر تبلیغاتی',
+  music_video: 'موزیک ویدیو',
+  web_show: 'برنامه و تاک‌شو اینترنتی',
+  corporate: 'فیلم سازمانی و صنعتی',
+  educational: 'محتوای آموزشی ویدیویی',
+  stage_event: 'تئاتر و رویداد زنده',
 };
 
 export type BreakdownCategory =
@@ -965,7 +985,9 @@ export interface AvailabilityBlock {
 }
 
 export type VoiceWasteUrgency = 'immediate' | 'today' | 'next_day';
-export type VoiceWasteStatus = 'open' | 'in_progress' | 'resolved' | 'done';
+export type VoiceWasteStage = 'raw' | 'suggested' | 'approved' | 'assigned';
+export type VoiceWasteLegacyStatus = 'open' | 'in_progress' | 'resolved' | 'done';
+export type VoiceWasteStatus = VoiceWasteStage | VoiceWasteLegacyStatus;
 
 export interface VoiceWasteTask {
   wasteId: string;
@@ -978,6 +1000,9 @@ export interface VoiceWasteTask {
   source: 'voice' | 'text' | 'quick_text';
   transcript: string;
   status: VoiceWasteStatus;
+  assigneeName?: string;
+  approvedByName?: string;
+  linkedTaskId?: string;
   createdByUid: string;
   createdByName: string;
   createdAt?: Timestamp;

@@ -46,6 +46,13 @@ import {
   LivePulseModuleId,
   useWorkspace,
 } from '../context/WorkspaceContext';
+import {
+  cardTapMotion,
+  STUDIO_SPRING_CARD,
+  STUDIO_SPRING_HOVER,
+  STUDIO_SPRING_PROGRESS,
+  tileHoverMotion,
+} from '../utils/motionPresets';
 
 interface LiveProductionBentoWidgetProps {
   effectiveRole: RoleLevel;
@@ -67,23 +74,23 @@ const MODULE_META: Record<
   { label: string; shortLabel: string; nonL1Label?: string; l4Label?: string }
 > = {
   callsheet: {
-    label: 'آفیش امروز و آمادگی تیم',
-    shortLabel: 'آفیش امروز',
+    label: 'آفیش روزانه و آمادگی تیم',
+    shortLabel: 'آفیش روزانه',
   },
   hotcost: {
-    label: 'بودجه داغ (Hot Cost)',
-    shortLabel: 'بودجه داغ',
+    label: 'هزینه‌های روز صحنه',
+    shortLabel: 'هزینه‌های روز',
     nonL1Label: 'ریتم فیلم‌برداری و صحنه',
   },
   critical_tasks: {
-    label: 'تسک‌های حیاتی دپارتمان‌ها',
-    shortLabel: 'تسک‌های حیاتی',
+    label: 'کارهای حیاتی دپارتمان‌ها',
+    shortLabel: 'کارهای حیاتی',
     l4Label: 'سکانس‌های امروز صحنه',
   },
 };
 
 const LAYOUT_MODES: { id: LivePulseLayoutMode; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'asymmetric', label: 'نامتقارن Bento', icon: LayoutGrid },
+  { id: 'asymmetric', label: 'نامتقارن', icon: LayoutGrid },
   { id: 'balanced', label: 'متوازن', icon: Columns3 },
   { id: 'compact', label: 'فشرده', icon: Rows3 },
 ];
@@ -358,7 +365,7 @@ export const LiveProductionBentoWidget: React.FC<LiveProductionBentoWidgetProps>
                 strokeDasharray={ringCircumference}
                 initial={{ strokeDashoffset: ringCircumference }}
                 animate={{ strokeDashoffset: ringOffset }}
-                transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+                transition={STUDIO_SPRING_PROGRESS}
               />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
@@ -409,7 +416,8 @@ export const LiveProductionBentoWidget: React.FC<LiveProductionBentoWidgetProps>
         {currentMemberId && onToggleRsvp && (
           <motion.button
             type="button"
-            whileTap={{ scale: 0.96 }}
+            whileHover={{ scale: 1.03, transition: STUDIO_SPRING_HOVER }}
+            whileTap={cardTapMotion}
             disabled={busyRsvp}
             onClick={handleQuickRsvp}
             className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
@@ -493,7 +501,7 @@ export const LiveProductionBentoWidget: React.FC<LiveProductionBentoWidgetProps>
                 <motion.div
                   initial={{ width: 0 }}
                   animate={{ width: `${scenePercent}%` }}
-                  transition={{ duration: 0.55, ease: 'easeOut' }}
+                  transition={STUDIO_SPRING_PROGRESS}
                   className="h-full bg-accent rounded-full"
                 />
               </div>
@@ -568,7 +576,7 @@ export const LiveProductionBentoWidget: React.FC<LiveProductionBentoWidgetProps>
               <motion.div
                 initial={{ width: 0 }}
                 animate={{ width: `${burnPercent}%` }}
-                transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+                transition={STUDIO_SPRING_PROGRESS}
                 className={`h-full rounded-full ${
                   overrunItems.length > 0 ? 'bg-amber-500' : 'bg-accent'
                 }`}
@@ -789,7 +797,7 @@ export const LiveProductionBentoWidget: React.FC<LiveProductionBentoWidgetProps>
                       <motion.div
                         initial={{ width: 0 }}
                         animate={{ width: `${task.progressPercent}%` }}
-                        transition={{ duration: 0.4 }}
+                        transition={STUDIO_SPRING_PROGRESS}
                         className={`h-full rounded-full ${
                           isCritical ? 'bg-red-500' : 'bg-accent'
                         }`}
@@ -1006,13 +1014,19 @@ export const LiveProductionBentoWidget: React.FC<LiveProductionBentoWidgetProps>
             <motion.div
               key={modId}
               layout
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.97 }}
-              transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+              initial={{ opacity: 0, y: 16, scale: 0.965 }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                scale: 1,
+                transition: { ...STUDIO_SPRING_CARD, delay: idx * 0.05 },
+              }}
+              exit={{ opacity: 0, y: 10, scale: 0.965, transition: { duration: 0.16 } }}
+              whileHover={tileHoverMotion}
+              transition={STUDIO_SPRING_CARD}
               className={`${getTileSpanClass(idx, activeModuleOrder.length)} studio-inset rounded-2xl ${
                 layoutMode === 'compact' ? 'p-3.5' : 'p-4 sm:p-5'
-              } hover:border-line-strong transition-colors`}
+              } hover:border-line-strong hover:shadow-md transition-[border-color,box-shadow] will-change-transform`}
             >
               {renderSubModule(modId)}
             </motion.div>

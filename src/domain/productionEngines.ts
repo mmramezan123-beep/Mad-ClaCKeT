@@ -1367,3 +1367,82 @@ export function planSceneMoveTaskCascade(
     };
   });
 }
+
+export type SceneStatusKey = ScheduleScene['status'];
+
+export interface SceneStatusSlice {
+  status: SceneStatusKey;
+  label: string;
+  count: number;
+  eighths: number;
+  percent: number;
+  eighthsPercent: number;
+}
+
+export interface SceneStatusBreakdown {
+  totalScenes: number;
+  totalEighths: number;
+  wrappedScenes: number;
+  wrappedEighths: number;
+  completionPercent: number;
+  eighthsCompletionPercent: number;
+  items: SceneStatusSlice[];
+  activeItems: SceneStatusSlice[];
+}
+
+const SCENE_STATUS_ORDER: Array<{ status: SceneStatusKey; label: string }> = [
+  { status: 'wrapped', label: 'فیلم‌برداری شد' },
+  { status: 'in_progress', label: 'در حال اجرا' },
+  { status: 'scheduled', label: 'برنامه‌ریزی شده' },
+  { status: 'delayed', label: 'دارای تاخیر' },
+];
+
+export function computeSceneStatusBreakdown(scenes: ScheduleScene[]): SceneStatusBreakdown {
+  const counts: Record<SceneStatusKey, number> = {
+    wrapped: 0,
+    in_progress: 0,
+    scheduled: 0,
+    delayed: 0,
+  };
+  const eighthsByStatus: Record<SceneStatusKey, number> = {
+    wrapped: 0,
+    in_progress: 0,
+    scheduled: 0,
+    delayed: 0,
+  };
+
+  let totalEighths = 0;
+  for (const scene of scenes) {
+    const key: SceneStatusKey =
+      scene.status in counts ? scene.status : 'scheduled';
+    counts[key] += 1;
+    const safeEighths = Number.isFinite(scene.eighths) && scene.eighths > 0 ? scene.eighths : 0;
+    eighthsByStatus[key] += safeEighths;
+    totalEighths += safeEighths;
+  }
+
+  const totalScenes = scenes.length;
+  const wrappedScenes = counts.wrapped;
+  const wrappedEighths = eighthsByStatus.wrapped;
+
+  const items: SceneStatusSlice[] = SCENE_STATUS_ORDER.map(({ status, label }) => ({
+    status,
+    label,
+    count: counts[status],
+    eighths: eighthsByStatus[status],
+    percent: totalScenes > 0 ? Math.round((counts[status] / totalScenes) * 100) : 0,
+    eighthsPercent: totalEighths > 0 ? Math.round((eighthsByStatus[status] / totalEighths) * 100) : 0,
+  }));
+
+  return {
+    totalScenes,
+    totalEighths,
+    wrappedScenes,
+    wrappedEighths,
+    completionPercent: totalScenes > 0 ? Math.round((wrappedScenes / totalScenes) * 100) : 0,
+    eighthsCompletionPercent: totalEighths > 0 ? Math.round((wrappedEighths / totalEighths) * 100) : 0,
+    items,
+    activeItems: items.filter((item) => item.count > 0),
+  };
+}
+
